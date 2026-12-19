@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "description": "Control and analyze audio from web media.",
   "permissions": ["storage"],
+  "host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "background.js"
   },
@@ -28,12 +29,6 @@
       "all_frames": true,
       "match_origin_as_fallback": true,
       "run_at": "document_idle"
-    }
-  ],
-  "web_accessible_resources": [
-    {
-      "resources": ["pitch-processor.js"],
-      "matches": ["<all_urls>"]
     }
   ]
 }

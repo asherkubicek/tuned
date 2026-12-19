@@ -1,6 +1,6 @@
 const DEFAULTS = {
   speed: 1,
-  pitch: 0,
+  preservePitch: false,
   bass: 0,
   volume: 100
 };
@@ -15,27 +15,8 @@ const MAJOR_PROFILE = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.6
 const MINOR_PROFILE = [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
 
 function applySettings(media, graph) {
-  media.playbackRate = Math.min(2.5, Math.max(0.25, Number(settings.speed) || 1));
-  media.preservesPitch = false;
-  const pitch = Math.min(12, Math.max(-12, Number(settings.pitch) || 0));
-  if (graph.pitchNode) {
-    graph.pitchNode.parameters.get("semitones").setTargetAtTime(
-      pitch,
-      graph.context.currentTime,
-      0.015
-    );
-  }
-  const usePitchNode = graph.pitchNode && Math.abs(pitch) > 0.001;
-  graph.dryGain.gain.setTargetAtTime(
-    usePitchNode ? 0 : 1,
-    graph.context.currentTime,
-    0.03
-  );
-  graph.wetGain.gain.setTargetAtTime(
-    usePitchNode ? 1 : 0,
-    graph.context.currentTime,
-    0.03
-  );
+  media.playbackRate = Math.min(16, Math.max(0.0625, Number(settings.speed) || 1));
+  media.preservesPitch = Boolean(settings.preservePitch);
   graph.filter.gain.setTargetAtTime(
     settings.bass,
     graph.context.currentTime,
@@ -46,32 +27,6 @@ function applySettings(media, graph) {
     graph.context.currentTime,
     0.015
   );
-}
-
-function attachPitchShifter(media, graph) {
-  if (!graph.context.audioWorklet) {
-    console.error("AudioWorklet is unavailable; pitch shifting cannot be enabled.");
-    return;
-  }
-
-  graph.context.audioWorklet.addModule(chrome.runtime.getURL("pitch-processor.js"))
-    .then(() => {
-      if (graphs.get(media) !== graph) {
-        return;
-      }
-      const pitchNode = new AudioWorkletNode(
-        graph.context,
-        "asher-pitch-shifter",
-        { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] }
-      );
-      graph.pitchNode = pitchNode;
-      graph.filter.connect(pitchNode);
-      pitchNode.connect(graph.wetGain);
-      applySettings(media, graph);
-    })
-    .catch((error) => {
-      console.error("Could not load the pitch shifter:", error);
-    });
 }
 
 function attachMedia(media) {
@@ -85,25 +40,17 @@ function attachMedia(media) {
     const source = context.createMediaElementSource(media);
     const filter = context.createBiquadFilter();
     const gain = context.createGain();
-    const dryGain = context.createGain();
-    const wetGain = context.createGain();
-    const mixGain = context.createGain();
     const analyser = context.createAnalyser();
     const analysisMute = context.createGain();
     filter.type = "lowshelf";
     filter.frequency.value = 150;
     analyser.fftSize = 4096;
     analyser.smoothingTimeConstant = 0.12;
-    dryGain.gain.value = 1;
-    wetGain.gain.value = 0;
     analysisMute.gain.value = 0;
     source.connect(filter);
-    filter.connect(dryGain);
-    dryGain.connect(mixGain);
-    wetGain.connect(mixGain);
-    mixGain.connect(gain);
+    filter.connect(gain);
     gain.connect(context.destination);
-    mixGain.connect(analyser);
+    filter.connect(analyser);
     analyser.connect(analysisMute);
     analysisMute.connect(context.destination);
 
@@ -111,13 +58,9 @@ function attachMedia(media) {
       context,
       filter,
       gain,
-      dryGain,
-      wetGain,
-      pitchNode: null,
       analyser,
       samples: new Float32Array(analyser.fftSize),
       spectrum: new Float32Array(analyser.frequencyBinCount),
-      differences: new Float32Array(Math.floor(context.sampleRate / 55) + 1),
       history: []
     };
     graphs.set(media, graph);
@@ -138,7 +81,6 @@ function attachMedia(media) {
       activeMedia.add(media);
     }
     applySettings(media, graph);
-    attachPitchShifter(media, graph);
     resumeContext();
   } catch (error) {
     context.close().catch((closeError) => {
@@ -157,70 +99,13 @@ function scan(root) {
   }
 }
 
-function detectNote(graph) {
+function measureLevel(graph) {
   graph.analyser.getFloatTimeDomainData(graph.samples);
-  const samples = graph.samples;
   let energy = 0;
-  for (let index = 0; index < samples.length; index += 1) {
-    energy += samples[index] * samples[index];
+  for (let index = 0; index < graph.samples.length; index += 1) {
+    energy += graph.samples[index] * graph.samples[index];
   }
-  const level = Math.sqrt(energy / samples.length);
-  if (level < 0.012) {
-    return null;
-  }
-
-  const minimumLag = Math.max(2, Math.floor(graph.context.sampleRate / 1000));
-  const maximumLag = Math.min(
-    Math.floor(graph.context.sampleRate / 55),
-    Math.floor(samples.length / 2)
-  );
-  const windowLength = samples.length - maximumLag;
-  let cumulativeDifference = 0;
-  let bestLag = 0;
-  let bestDifference = Infinity;
-
-  for (let lag = minimumLag; lag <= maximumLag; lag += 1) {
-    let difference = 0;
-    for (let index = 0; index < windowLength; index += 2) {
-      const delta = samples[index] - samples[index + lag];
-      difference += delta * delta;
-    }
-    cumulativeDifference += difference;
-    const normalized = difference * (lag - minimumLag + 1) / cumulativeDifference;
-    graph.differences[lag] = normalized;
-    if (normalized < bestDifference) {
-      bestDifference = normalized;
-      bestLag = lag;
-    }
-  }
-
-  let selectedLag = 0;
-  for (let lag = minimumLag; lag <= maximumLag; lag += 1) {
-    if (graph.differences[lag] < 0.18) {
-      selectedLag = lag;
-      while (
-        selectedLag < maximumLag
-        && graph.differences[selectedLag + 1] < graph.differences[selectedLag]
-      ) {
-        selectedLag += 1;
-      }
-      break;
-    }
-  }
-  if (selectedLag === 0) {
-    if (bestDifference > 0.35) {
-      return null;
-    }
-    selectedLag = bestLag;
-  }
-
-  const frequency = graph.context.sampleRate / selectedLag;
-  const midi = Math.round(69 + 12 * Math.log2(frequency / 440));
-  return {
-    midi,
-    note: `${NOTE_NAMES[(midi % 12 + 12) % 12]}${Math.floor(midi / 12) - 1}`,
-    level
-  };
+  return Math.sqrt(energy / graph.samples.length);
 }
 
 function readChroma(graph) {
@@ -328,7 +213,7 @@ function analyzeMedia() {
     if (!graph) {
       continue;
     }
-    const detected = detectNote(graph);
+    const level = measureLevel(graph);
     const chroma = readChroma(graph);
     if (chroma) {
       graph.history.push({ chroma, at: now });
@@ -336,12 +221,8 @@ function analyzeMedia() {
         graph.history.shift();
       }
     }
-    if (!loudest || (detected && detected.level > loudest.level)) {
-      loudest = {
-        detected,
-        graph,
-        level: detected ? detected.level : 0
-      };
+    if (level > 0.012 && (!loudest || level > loudest.level)) {
+      loudest = { graph, level };
     }
   }
 
@@ -361,7 +242,6 @@ function analyzeMedia() {
   hasReportedActive = true;
   reportAnalysis({
     active: true,
-    note: loudest && loudest.detected ? loudest.detected.note : null,
     key: loudest ? estimateKey(loudest.graph.history, now) : null
   });
 }
@@ -370,7 +250,10 @@ chrome.storage.local.get(DEFAULTS).then((storedSettings) => {
   settings = {
     ...DEFAULTS,
     ...storedSettings,
-    speed: Math.min(2.5, Math.max(0.25, Number(storedSettings.speed) || 1))
+    speed: Math.min(16, Math.max(0.0625, Number(storedSettings.speed) || 1)),
+    preservePitch: Boolean(storedSettings.preservePitch),
+    bass: Math.min(40, Math.max(-40, Number(storedSettings.bass) || 0)),
+    volume: Math.min(1000, Math.max(0, Number(storedSettings.volume) || 0))
   };
   scan(document);
 }).catch((error) => {
@@ -386,9 +269,15 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   for (const key of Object.keys(DEFAULTS)) {
     if (changes[key]) {
       const value = changes[key].newValue ?? DEFAULTS[key];
-      settings[key] = key === "speed"
-        ? Math.min(2.5, Math.max(0.25, Number(value) || 1))
-        : value;
+      if (key === "speed") {
+        settings.speed = Math.min(16, Math.max(0.0625, Number(value) || 1));
+      } else if (key === "bass") {
+        settings.bass = Math.min(40, Math.max(-40, Number(value) || 0));
+      } else if (key === "volume") {
+        settings.volume = Math.min(1000, Math.max(0, Number(value) || 0));
+      } else {
+        settings.preservePitch = Boolean(value);
+      }
     }
   }
   document.querySelectorAll("video, audio").forEach(attachMedia);

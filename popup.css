@@ -1,88 +1,118 @@
 :root {
   color-scheme: dark;
   font-family: system-ui, sans-serif;
-  background: #111722;
-  color: #f3f5fa;
+  color: #f3f6fc;
+  background: #101827;
 }
 
 body {
   width: 320px;
   margin: 0;
+  background: #101827;
 }
 
 main {
-  padding: 16px 18px 14px;
+  padding: 14px 16px 12px;
+  background: #101827;
 }
 
 .header {
-  position: relative;
   display: flex;
-  min-height: 55px;
+  min-height: 36px;
   align-items: flex-start;
   justify-content: space-between;
-  margin-bottom: 20px;
+  margin-bottom: 12px;
 }
 
-h1 {
-  margin: 4px 0 0;
-  font-size: 17px;
-  letter-spacing: 0.01em;
+.brand-label {
+  padding-top: 6px;
+  color: #9abaff;
+  font-size: 9px;
+  font-weight: 750;
+  letter-spacing: 0.12em;
 }
 
-.brand-mark {
-  color: #79aaff;
-  font-size: 20px;
+.brand-label span {
+  margin-right: 3px;
+  font-size: 12px;
 }
 
 .analysis-panel {
   display: flex;
-  min-width: 88px;
+  min-width: 82px;
   flex-direction: column;
   align-items: flex-end;
-  padding: 7px 9px;
-  border: 1px solid #344565;
+  gap: 1px;
+  padding: 5px 8px;
+  border: 1px solid rgba(125, 157, 209, 0.27);
   border-radius: 9px;
-  background: #192235;
+  background: rgba(35, 51, 78, 0.72);
   font-variant-numeric: tabular-nums;
 }
 
 .analysis-label {
-  color: #a4b3ce;
+  color: #a4b8d8;
   font-size: 8px;
-  letter-spacing: 0.1em;
-}
-
-#detected-note {
-  color: #8db4ff;
-  font-size: 17px;
-  line-height: 1.2;
+  letter-spacing: 0.12em;
 }
 
 #detected-key {
-  color: #d3ded9;
-  font-size: 10px;
+  color: #e2ebfb;
+  font-size: 11px;
+  line-height: 1.2;
 }
 
 .control {
-  display: block;
-  margin: 0 0 16px;
+  margin: 0 0 10px;
 }
 
 .control-heading {
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
-  margin-bottom: 8px;
-  font-size: 13px;
+  align-items: center;
+  margin-bottom: 5px;
+  font-size: 12px;
 }
 
-output {
+.value-entry {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   color: #a9c8ff;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
+.value-entry input {
+  width: 2ch;
+  box-sizing: content-box;
+  padding: 2px 3px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  transition: width 120ms ease;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.value-entry input::-webkit-inner-spin-button,
+.value-entry input::-webkit-outer-spin-button {
+  margin: 0;
+  -webkit-appearance: none;
+}
+
+.value-entry input:hover,
+.value-entry input:focus {
+  border-color: rgba(141, 180, 255, 0.45);
+  background: rgba(35, 51, 78, 0.75);
+}
+
 .slider-wrap {
-  position: relative;
   display: block;
   height: 18px;
 }
@@ -96,62 +126,55 @@ input[type="range"] {
   cursor: pointer;
 }
 
-.slider-notch {
-  position: absolute;
-  z-index: 2;
-  top: 50%;
-  left: 50%;
-  width: 2px;
-  height: 10px;
-  transform: translate(-50%, -50%);
-  border-radius: 2px;
-  background: #e6efff;
-  box-shadow: 0 0 3px #111722;
-  pointer-events: none;
-}
-
-.hint {
-  display: block;
-  margin-top: 5px;
-  color: #a5a9b3;
-  font-size: 11px;
-}
-
-.analysis-hint {
+.checkbox-control {
+  display: flex;
+  align-items: center;
+  gap: 7px;
   margin: -2px 0 12px;
-  color: #a5b0c5;
-  font-size: 10px;
+  color: #d3def0;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.checkbox-control input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: #79aaff;
 }
 
 #reset {
   display: block;
-  width: 112px;
+  min-width: 76px;
   margin: 0 auto;
-  padding: 8px 12px;
-  border: 1px solid #5476ab;
-  border-radius: 8px;
-  background: #233451;
+  padding: 5px 12px;
+  border: 1px solid rgba(111, 148, 208, 0.55);
+  border-radius: 7px;
+  background: rgba(38, 58, 91, 0.8);
   color: #e5eeff;
   font: inherit;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 650;
   cursor: pointer;
 }
 
 #reset:hover {
   border-color: #8db4ff;
-  background: #2c4266;
+  background: rgba(49, 73, 113, 0.94);
 }
 
 #reset:focus-visible,
-input[type="range"]:focus-visible {
+input:focus-visible {
   outline: 2px solid #a9c8ff;
-  outline-offset: 3px;
+  outline-offset: 2px;
 }
 
-#status {
-  min-height: 14px;
-  margin: 8px 0 0;
-  color: #a5a9b3;
-  font-size: 11px;
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  clip-path: inset(50%);
 }
