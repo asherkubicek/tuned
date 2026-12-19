@@ -4,15 +4,15 @@ A no-build Manifest V3 Chrome extension for controlling web media playback.
 The popup provides speed, bass, and volume controls, plus an optional
 **Preserve pitch while changing speed** setting. Pitch preservation is off by
 default. The editable numeric values can exceed the slider ranges within safe
-limits: speed 0.0625x–16x, bass −40–40 dB, and volume 0–1000%.
+limits: speed 0.0625x–16x, bass −40–40 dB, and volume 0–1000%. Bass uses a
+low-shelf filter at 120 Hz.
 
 The sliders cover 0.25x–2.5x speed, −15–15 dB bass, and 0–300% volume. Each
 slider maps its default to the center and catches there when dragged across.
 Double-click a slider to restore that setting; use **Reset** to restore all
 settings. Audio and video elements in matching frames are processed, including
-media added dynamically. The popup shows a best-effort estimate of the playing
-key; it needs time to analyze and may be unreliable with layered instruments,
-noise, or speech.
+media added dynamically. The popup displays the detected key while media is
+playing.
 
 ## Load the extension unpacked
 

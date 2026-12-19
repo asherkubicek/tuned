@@ -31,9 +31,12 @@ const valueRanges = {
 
 const status = document.querySelector("#status");
 const preservePitch = document.querySelector("#preserve-pitch");
-const detectedKey = document.querySelector("#detected-key");
 const resetButton = document.querySelector("#reset");
+const themeToggle = document.querySelector("#theme-toggle");
+const detectedKey = document.querySelector("#detected-key");
 const currentSettings = { ...DEFAULTS };
+const DEFAULT_THEME = "dark";
+const STORAGE_DEFAULTS = { ...DEFAULTS, theme: DEFAULT_THEME };
 let activeTabId;
 
 const SLIDER_MAX = 1000;
@@ -42,10 +45,10 @@ const SNAP_TOLERANCE = 1;
 
 function formatNumber(key, value) {
   const numeric = Number(value);
-  if (key === "speed" && numeric < 0.1) {
-    return numeric.toFixed(4);
+  if (key === "speed") {
+    return String(numeric);
   }
-  return numeric.toFixed(valueRanges[key].decimals === 4 ? 2 : valueRanges[key].decimals);
+  return numeric.toFixed(valueRanges[key].decimals);
 }
 
 function formatValue(key, value) {
@@ -129,6 +132,15 @@ function settingsSnapshot() {
     ...currentSettings,
     preservePitch: preservePitch.checked
   };
+}
+
+function applyTheme(theme) {
+  const isLight = theme === "light";
+  const nextTheme = isLight ? "dark" : "light";
+  document.documentElement.dataset.theme = isLight ? "light" : "dark";
+  themeToggle.setAttribute("aria-pressed", String(isLight));
+  themeToggle.setAttribute("aria-label", `Switch to ${nextTheme} mode`);
+  themeToggle.title = `Switch to ${nextTheme} mode`;
 }
 
 async function saveSettings(message = "Settings saved") {
@@ -283,14 +295,28 @@ resetButton.addEventListener("click", () => {
   saveSettings("Reset to defaults");
 });
 
-chrome.storage.local.get(DEFAULTS).then(async (storedSettings) => {
+applyTheme(DEFAULT_THEME);
+themeToggle.addEventListener("click", async () => {
+  const nextTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  applyTheme(nextTheme);
+  try {
+    await chrome.storage.local.set({ theme: nextTheme });
+  } catch (error) {
+    console.error("Could not save the color theme:", error);
+    status.textContent = "Could not save the color theme";
+  }
+});
+
+chrome.storage.local.get(STORAGE_DEFAULTS).then(async (storedSettings) => {
   displaySettings({ ...DEFAULTS, ...storedSettings });
+  applyTheme(storedSettings.theme);
   const normalized = settingsSnapshot();
   if (Object.keys(DEFAULTS).some((key) => storedSettings[key] !== normalized[key])) {
     await chrome.storage.local.set(normalized);
   }
 }).catch((error) => {
   console.error("Could not load audio settings:", error);
+  applyTheme(DEFAULT_THEME);
   status.textContent = "Could not load settings";
 });
 

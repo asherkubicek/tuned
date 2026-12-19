@@ -43,7 +43,7 @@ function attachMedia(media) {
     const analyser = context.createAnalyser();
     const analysisMute = context.createGain();
     filter.type = "lowshelf";
-    filter.frequency.value = 150;
+    filter.frequency.value = 120;
     analyser.fftSize = 4096;
     analyser.smoothingTimeConstant = 0.12;
     analysisMute.gain.value = 0;

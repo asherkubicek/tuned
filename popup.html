@@ -9,16 +9,16 @@
   <body>
     <main>
       <header class="header">
-        <a
-          class="brand-label"
-          href="https://www.youtube.com/watch?v=dQw4w9WgXcQ"
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="Asher Audio. Open Never Gonna Give You Up on YouTube."
-          title="Open the music video on YouTube"
-        >
-          <span class="brand-icon" aria-hidden="true">♫</span>
-          <span class="brand-name" aria-hidden="true">
+        <div class="brand-area">
+          <a
+            class="brand-icon"
+            href="https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Open Never Gonna Give You Up on YouTube."
+            title="Open the music video on YouTube"
+          >♫</a>
+          <span class="brand-name">
             <span class="brand-word">
               <span>A</span><span>S</span><span>H</span><span>E</span><span>R</span>
             </span>
@@ -26,7 +26,7 @@
               <span>A</span><span>U</span><span>D</span><span>I</span><span>O</span>
             </span>
           </span>
-        </a>
+        </div>
         <section class="analysis-panel" aria-label="Detected music key">
           <span class="analysis-label">KEY</span>
           <strong id="detected-key">Analyzing…</strong>
@@ -37,13 +37,13 @@
           <label for="speed">Speed</label>
           <label class="value-entry" for="speed-value">
             <input id="speed-value" type="number" min="0.0625" max="16" step="any"
-              aria-label="Playback speed multiplier" value="1.00">
+              aria-label="Playback speed multiplier" value="1">
             <span>x</span>
           </label>
         </span>
         <span class="slider-wrap">
           <input id="speed" type="range" min="0" max="1000" step="1" value="500"
-            aria-valuemin="0.25" aria-valuemax="2.5" aria-valuenow="1" aria-valuetext="1.00x">
+            aria-valuemin="0.25" aria-valuemax="2.5" aria-valuenow="1" aria-valuetext="1x">
         </span>
       </div>
       <label class="checkbox-control" for="preserve-pitch">
@@ -78,7 +78,16 @@
             aria-valuemin="0" aria-valuemax="300" aria-valuenow="100" aria-valuetext="100%">
         </span>
       </div>
-      <button id="reset" type="button">Reset</button>
+      <div class="footer-controls">
+        <button id="reset" type="button">Reset</button>
+        <button
+          id="theme-toggle"
+          type="button"
+          aria-label="Switch to light mode"
+          title="Switch to light mode"
+          aria-pressed="false"
+        ></button>
+      </div>
       <p id="status" class="visually-hidden" role="status" aria-live="polite"></p>
     </main>
     <script src="popup.js"></script>

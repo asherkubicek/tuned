@@ -1,30 +1,31 @@
 # Asher Audio
-Chrome extension (Manifest V3) that changes playback speed, pitch,
-bass, and volume of web audio/video in real time.
 
-## Stack
-- Vanilla JS, no build step at first
-- Web Audio API; AudioWorklet for pitch shifting
+Asher Audio is a no-build Manifest V3 Chrome extension that adjusts audio and
+video playback in web pages.
 
-## UI
-The popup has exactly 4 rotary knobs (custom-built with HTML/CSS/JS,
-no UI frameworks). Each knob needs a numeric readout, double-click
-to reset to default, and mouse-wheel and keyboard (arrow key) support.
+## Architecture
 
-1. Speed & Pitch: 0.25x to 4x, default 1x. Changes playback speed
-   and pitch together (playbackRate with preservesPitch = false).
-2. Pitch Only: -12 to +12 semitones, default 0. Shifts pitch without
-   changing speed. Stacks on top of knob 1's pitch change.
-3. Bass: -15 to +15 dB, default 0. Low-shelf BiquadFilter at ~150 Hz.
-4. Volume: 0% to 300%, default 100%. GainNode.
+- `content.js` runs in every matching frame and attaches to existing or
+  dynamically added audio and video elements.
+- Each media element uses a Web Audio graph with a low-shelf BiquadFilter at
+  120 Hz and a GainNode.
+- `background.js` combines key-analysis updates from frames for the popup.
+- Popup and content-script settings are stored with `chrome.storage.local`.
 
-## Behavior
-- Applies to all <video> and <audio> elements in all frames,
-  including ones added dynamically.
-- Changes apply live with no audio glitches (use setTargetAtTime
-  for gain/filter changes).
-- Save settings with chrome.storage and restore them on load.
+## Popup controls
 
-## Testing
-Load unpacked at chrome://extensions (Developer mode on).
-Test on YouTube, a plain <audio> page, and an embedded iframe player.
+- Speed slider: 0.25x–2.5x, default 1x. The editable value supports
+  0.0625x–16x.
+- Preserve-pitch checkbox: off by default; controls `media.preservesPitch`.
+- Bass slider: −15 to +15 dB, default 0 dB. The editable value supports
+  −40 to +40 dB.
+- Volume slider: 0%–300%, default 100%. The editable value supports 0%–1000%.
+- Sliders snap to their defaults when dragged across them. Reset restores
+  defaults, and the theme toggle switches between dark and light appearance.
+- The popup displays the detected key.
+
+## Validation
+
+Load the repository folder as an unpacked extension from `chrome://extensions`.
+Check playback controls on a page with media, including media in embedded
+frames and elements added dynamically.
