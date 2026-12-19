@@ -1,0 +1,157 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, sans-serif;
+  background: #111722;
+  color: #f3f5fa;
+}
+
+body {
+  width: 320px;
+  margin: 0;
+}
+
+main {
+  padding: 16px 18px 14px;
+}
+
+.header {
+  position: relative;
+  display: flex;
+  min-height: 55px;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 20px;
+}
+
+h1 {
+  margin: 4px 0 0;
+  font-size: 17px;
+  letter-spacing: 0.01em;
+}
+
+.brand-mark {
+  color: #79aaff;
+  font-size: 20px;
+}
+
+.analysis-panel {
+  display: flex;
+  min-width: 88px;
+  flex-direction: column;
+  align-items: flex-end;
+  padding: 7px 9px;
+  border: 1px solid #344565;
+  border-radius: 9px;
+  background: #192235;
+  font-variant-numeric: tabular-nums;
+}
+
+.analysis-label {
+  color: #a4b3ce;
+  font-size: 8px;
+  letter-spacing: 0.1em;
+}
+
+#detected-note {
+  color: #8db4ff;
+  font-size: 17px;
+  line-height: 1.2;
+}
+
+#detected-key {
+  color: #d3ded9;
+  font-size: 10px;
+}
+
+.control {
+  display: block;
+  margin: 0 0 16px;
+}
+
+.control-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+
+output {
+  color: #a9c8ff;
+  font-variant-numeric: tabular-nums;
+}
+
+.slider-wrap {
+  position: relative;
+  display: block;
+  height: 18px;
+}
+
+input[type="range"] {
+  display: block;
+  width: 100%;
+  height: 18px;
+  margin: 0;
+  accent-color: #79aaff;
+  cursor: pointer;
+}
+
+.slider-notch {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  left: 50%;
+  width: 2px;
+  height: 10px;
+  transform: translate(-50%, -50%);
+  border-radius: 2px;
+  background: #e6efff;
+  box-shadow: 0 0 3px #111722;
+  pointer-events: none;
+}
+
+.hint {
+  display: block;
+  margin-top: 5px;
+  color: #a5a9b3;
+  font-size: 11px;
+}
+
+.analysis-hint {
+  margin: -2px 0 12px;
+  color: #a5b0c5;
+  font-size: 10px;
+}
+
+#reset {
+  display: block;
+  width: 112px;
+  margin: 0 auto;
+  padding: 8px 12px;
+  border: 1px solid #5476ab;
+  border-radius: 8px;
+  background: #233451;
+  color: #e5eeff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+#reset:hover {
+  border-color: #8db4ff;
+  background: #2c4266;
+}
+
+#reset:focus-visible,
+input[type="range"]:focus-visible {
+  outline: 2px solid #a9c8ff;
+  outline-offset: 3px;
+}
+
+#status {
+  min-height: 14px;
+  margin: 8px 0 0;
+  color: #a5a9b3;
+  font-size: 11px;
+}
