@@ -21,8 +21,9 @@ Chromium browsers like Brave).
   spectrum viewer (20 Hz on the left to 20,000 Hz on the right) while the popup
   is open. **Click the viewer** to open the **10-band EQ** screen (`31 Hz` to
   `16 kHz`, `−12` to `+12 dB`) with 10 built-in presets including **Flat**
-  (default), **V-Shape**, **Bass Boost**, **Vocal**, and six music genres
-  (Rock, Hip-Hop, Pop, Electronic, Jazz, and Classical). Double-click any EQ
+  (default), **V-Shape**, **Bass Boost**, **Vocal**, four music genres
+  (Rock, Hip-Hop, Pop, and Electronic), and two saveable slots (**Custom 1**
+  and **Custom 2**) that remember your edits when selected. Double-click any EQ
   slider to reset that band to `0 dB`, or click **Back** to return.
 - **Key finder (off by default):** Next to the spectrum viewer, click
   **Listen to tab** to start key detection and whole-tab audio capture. It

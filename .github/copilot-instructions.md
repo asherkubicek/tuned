@@ -65,7 +65,8 @@ analyzes audio playback in the active tab. Requires Chrome 116+ for offscreen
 - **10-band EQ screen (`#eq-view`, `430px` wide):** Back button, preset badge,
   Reset to Flat, 10 vertical sliders (`31 Hz`–`16 kHz`, `−12` to `+12 dB`,
   bipolar fill, double-click reset), and 10 presets (**Flat** first, V-Shape,
-  Bass Boost, Vocal, Rock, Hip-Hop, Pop, Electronic, Jazz, Classical).
+  Bass Boost, Vocal, Rock, Hip-Hop, Pop, Electronic, **Custom 1**, **Custom 2**
+  saved in `customEqSlots`).
 - **Speed slider:** 25%–250%, default 100% (stored internally as multiplier
   `0.0625`–`16`, default `1`); editable value supports 6.25%–1600%.
 - **Preserve pitch:** checkbox, off by default; controls `media.preservesPitch`

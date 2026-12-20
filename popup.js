@@ -18,6 +18,12 @@ const EQ_BAND_COUNT = EQ_BAND_LABELS.length;
 const DEFAULT_EQ_BANDS = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 const DEFAULT_EQ_PRESET = "flat";
 
+const CUSTOM_EQ_SLOT_IDS = ["custom-1", "custom-2"];
+const DEFAULT_CUSTOM_EQ_SLOTS = {
+  "custom-1": [...DEFAULT_EQ_BANDS],
+  "custom-2": [...DEFAULT_EQ_BANDS]
+};
+
 const EQ_PRESETS = [
   { id: "flat", name: "Flat", bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
   { id: "v-shape", name: "V-Shape", bands: [5, 4, 2, -1, -3, -2, 1, 3, 4, 5] },
@@ -27,8 +33,8 @@ const EQ_PRESETS = [
   { id: "hip-hop", name: "Hip-Hop", bands: [5, 5, 3, 1, -1, -1, 1, 2, 3, 2] },
   { id: "pop", name: "Pop", bands: [-1, 1, 3, 3, 1, 0, 1, 2, 3, 2] },
   { id: "electronic", name: "Electronic", bands: [5, 4, 2, 0, -2, 0, 2, 3, 4, 5] },
-  { id: "jazz", name: "Jazz", bands: [3, 2, 1, 2, -1, -1, 0, 1, 2, 3] },
-  { id: "classical", name: "Classical", bands: [3, 2, 1, 0, -1, -1, 0, 2, 3, 3] }
+  { id: "custom-1", name: "Custom 1", bands: [...DEFAULT_EQ_BANDS], custom: true },
+  { id: "custom-2", name: "Custom 2", bands: [...DEFAULT_EQ_BANDS], custom: true }
 ];
 
 const DEFAULTS = {
@@ -106,9 +112,18 @@ const STORAGE_DEFAULTS = {
   ...DEFAULTS,
   eqBands: [...DEFAULT_EQ_BANDS],
   eqPreset: DEFAULT_EQ_PRESET,
+  customEqSlots: {
+    "custom-1": [...DEFAULT_EQ_BANDS],
+    "custom-2": [...DEFAULT_EQ_BANDS]
+  },
   theme: DEFAULT_THEME,
   accent: DEFAULT_ACCENT,
   uiScale: DEFAULT_UI_SCALE
+};
+
+let customEqSlots = {
+  "custom-1": [...DEFAULT_EQ_BANDS],
+  "custom-2": [...DEFAULT_EQ_BANDS]
 };
 
 let uiScale = DEFAULT_UI_SCALE;
@@ -198,8 +213,30 @@ function eqBandsEqual(a, b) {
   return a.every((value, index) => value === b[index]);
 }
 
+function isCustomEqSlot(presetId) {
+  return CUSTOM_EQ_SLOT_IDS.includes(presetId);
+}
+
+function normalizeCustomEqSlots(rawSlots) {
+  const result = {};
+  for (const id of CUSTOM_EQ_SLOT_IDS) {
+    result[id] = rawSlots && Array.isArray(rawSlots[id])
+      ? normalizeEqBands(rawSlots[id])
+      : [...DEFAULT_CUSTOM_EQ_SLOTS[id]];
+  }
+  return result;
+}
+
+function cloneCustomEqSlots() {
+  const copy = {};
+  for (const id of CUSTOM_EQ_SLOT_IDS) {
+    copy[id] = [...customEqSlots[id]];
+  }
+  return copy;
+}
+
 function findMatchingEqPreset(bands) {
-  const preset = EQ_PRESETS.find((item) => eqBandsEqual(item.bands, bands));
+  const preset = EQ_PRESETS.find((item) => !item.custom && eqBandsEqual(item.bands, bands));
   return preset ? preset.id : "custom";
 }
 
@@ -269,25 +306,33 @@ function displayEqSettings(bands, presetId) {
   for (let i = 0; i < EQ_BAND_COUNT; i += 1) {
     updateEqBandUi(i, normalizedBands[i]);
   }
-  const resolvedPreset = findMatchingEqPreset(normalizedBands);
-  updateEqPresetUi(presetId === resolvedPreset ? presetId : resolvedPreset);
+  const resolvedPreset = isCustomEqSlot(presetId)
+    ? presetId
+    : findMatchingEqPreset(normalizedBands);
+  updateEqPresetUi(resolvedPreset);
 }
 
 function applyEqBands(bands, { presetId, immediate = false, message = "EQ updated" } = {}) {
   const normalizedBands = normalizeEqBands(bands);
-  const resolvedPreset = presetId && EQ_PRESETS.some((p) => p.id === presetId && eqBandsEqual(p.bands, normalizedBands))
-    ? presetId
-    : findMatchingEqPreset(normalizedBands);
+  let resolvedPreset;
+  if (isCustomEqSlot(presetId)) {
+    resolvedPreset = presetId;
+  } else if (presetId && EQ_PRESETS.some((p) => p.id === presetId && !p.custom && eqBandsEqual(p.bands, normalizedBands))) {
+    resolvedPreset = presetId;
+  } else {
+    resolvedPreset = findMatchingEqPreset(normalizedBands);
+  }
   currentSettings.eqBands = normalizedBands;
   for (let i = 0; i < EQ_BAND_COUNT; i += 1) {
     updateEqBandUi(i, normalizedBands[i]);
   }
   updateEqPresetUi(resolvedPreset);
-  saveSettings(
-    { eqBands: [...normalizedBands], eqPreset: resolvedPreset },
-    message,
-    { immediate }
-  );
+  const patch = { eqBands: [...normalizedBands], eqPreset: resolvedPreset };
+  if (isCustomEqSlot(resolvedPreset)) {
+    customEqSlots[resolvedPreset] = [...normalizedBands];
+    patch.customEqSlots = cloneCustomEqSlots();
+  }
+  saveSettings(patch, message, { immediate });
 }
 
 function buildEqUi() {
@@ -360,9 +405,16 @@ function buildEqUi() {
       nextBands[i] = nextValue;
       currentSettings.eqBands = nextBands;
       updateEqBandUi(i, nextValue);
-      const nextPreset = findMatchingEqPreset(nextBands);
+      const nextPreset = isCustomEqSlot(currentSettings.eqPreset)
+        ? currentSettings.eqPreset
+        : findMatchingEqPreset(nextBands);
       updateEqPresetUi(nextPreset);
-      saveSettings({ eqBands: [...nextBands], eqPreset: nextPreset }, "EQ updated");
+      const patch = { eqBands: [...nextBands], eqPreset: nextPreset };
+      if (isCustomEqSlot(nextPreset)) {
+        customEqSlots[nextPreset] = [...nextBands];
+        patch.customEqSlots = cloneCustomEqSlots();
+      }
+      saveSettings(patch, "EQ updated");
     });
 
     slider.addEventListener("change", () => flushStoragePatch());
@@ -370,7 +422,10 @@ function buildEqUi() {
     slider.addEventListener("dblclick", () => {
       const nextBands = [...currentSettings.eqBands];
       nextBands[i] = 0;
-      applyEqBands(nextBands, { immediate: true, message: "EQ band reset" });
+      const presetId = isCustomEqSlot(currentSettings.eqPreset)
+        ? currentSettings.eqPreset
+        : undefined;
+      applyEqBands(nextBands, { presetId, immediate: true, message: "EQ band reset" });
     });
 
     slider.addEventListener("wheel", (event) => {
@@ -385,7 +440,10 @@ function buildEqUi() {
       }
       const nextBands = [...currentSettings.eqBands];
       nextBands[i] = nextValue;
-      applyEqBands(nextBands, { message: "EQ updated" });
+      const presetId = isCustomEqSlot(currentSettings.eqPreset)
+        ? currentSettings.eqPreset
+        : undefined;
+      applyEqBands(nextBands, { presetId, message: "EQ updated" });
     }, { passive: false });
 
     sliderWrap.append(slider);
@@ -412,7 +470,8 @@ function buildEqUi() {
     button.textContent = preset.name;
     button.setAttribute("aria-pressed", String(preset.id === DEFAULT_EQ_PRESET));
     button.addEventListener("click", () => {
-      applyEqBands(preset.bands, {
+      const targetBands = preset.custom ? customEqSlots[preset.id] : preset.bands;
+      applyEqBands(targetBands, {
         presetId: preset.id,
         immediate: true,
         message: `${preset.name} EQ preset applied`
@@ -914,6 +973,15 @@ if (eqBackButton) {
 }
 if (eqResetButton) {
   eqResetButton.addEventListener("click", () => {
+    const activePreset = currentSettings.eqPreset;
+    if (isCustomEqSlot(activePreset)) {
+      applyEqBands(DEFAULT_EQ_BANDS, {
+        presetId: activePreset,
+        immediate: true,
+        message: `${getEqPresetName(activePreset)} cleared`
+      });
+      return;
+    }
     applyEqBands(DEFAULT_EQ_BANDS, {
       presetId: DEFAULT_EQ_PRESET,
       immediate: true,
@@ -991,6 +1059,7 @@ async function saveUiScale(value) {
 }
 
 chrome.storage.local.get(STORAGE_DEFAULTS).then(async (storedSettings) => {
+  customEqSlots = normalizeCustomEqSlots(storedSettings.customEqSlots);
   displaySettings({
     ...DEFAULTS,
     ...storedSettings,
