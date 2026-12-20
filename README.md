@@ -33,11 +33,14 @@ Chromium browsers like Brave).
 
 ## How to install it
 
-1. Open `chrome://extensions` in Chrome 116 or newer (or Brave).
-2. Turn on **Developer mode**.
-3. Click **Load unpacked** and choose this repo's folder (the one with
-   `manifest.json`).
-4. Play audio in a tab and click the Asher Audio icon to start.
+1. Download this repo from GitHub (**Code → Download ZIP**) and unzip it — or
+   clone it with `git clone https://github.com/asherkubicek/asher-audio.git`.
+2. Open `chrome://extensions` in Chrome 116 or newer (or `brave://extensions`
+   in Brave).
+3. Turn on **Developer mode** (top-right switch).
+4. Click **Load unpacked** and choose the unzipped `asher-audio` folder (the
+   one with `manifest.json`).
+5. Play audio in a tab and click the Asher Audio icon in your toolbar to start.
 
 If speed controls only work on some websites, open the extension's details,
 set **Site access** to **On all sites**, and reload your tabs. After changing
