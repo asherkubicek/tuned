@@ -32,12 +32,36 @@ const valueRanges = {
 const status = document.querySelector("#status");
 const preservePitch = document.querySelector("#preserve-pitch");
 const resetButton = document.querySelector("#reset");
+const accentControl = document.querySelector(".accent-control");
+const accentToggle = document.querySelector("#accent-toggle");
+const accentPalette = document.querySelector("#accent-palette");
+const accentOptions = [...document.querySelectorAll(".accent-option")];
 const themeToggle = document.querySelector("#theme-toggle");
+const scaleDecreaseButton = document.querySelector("#scale-decrease");
+const scaleIncreaseButton = document.querySelector("#scale-increase");
+const captureToggle = document.querySelector("#capture-toggle");
 const detectedKey = document.querySelector("#detected-key");
+const waveform = document.querySelector(".waveform");
 const currentSettings = { ...DEFAULTS };
 const DEFAULT_THEME = "dark";
-const STORAGE_DEFAULTS = { ...DEFAULTS, theme: DEFAULT_THEME };
+const DEFAULT_ACCENT = "blue";
+const ACCENT_PRESETS = ["blue", "red", "orange", "yellow", "green", "cyan", "purple", "monochrome"];
+const DEFAULT_UI_SCALE = 1;
+const MIN_UI_SCALE = 0.9;
+const MAX_UI_SCALE = 1.3;
+const UI_SCALE_STEP = 0.1;
+const STORAGE_DEFAULTS = {
+  ...DEFAULTS,
+  theme: DEFAULT_THEME,
+  accent: DEFAULT_ACCENT,
+  uiScale: DEFAULT_UI_SCALE
+};
+let uiScale = DEFAULT_UI_SCALE;
 let activeTabId;
+let captureActive = false;
+let pendingSettingsSave;
+let pendingSettingsSaveMessage = "Settings saved";
+let settingsSaveTask;
 
 const SLIDER_MAX = 1000;
 const SLIDER_MIDDLE = SLIDER_MAX / 2;
@@ -143,16 +167,67 @@ function applyTheme(theme) {
   themeToggle.title = `Switch to ${nextTheme} mode`;
 }
 
-async function saveSettings(message = "Settings saved") {
-  const settings = settingsSnapshot();
-  status.textContent = "";
-  try {
-    await chrome.storage.local.set(settings);
-    status.textContent = message;
-  } catch (error) {
-    console.error("Could not save audio settings:", error);
-    status.textContent = "Could not save settings";
+function applyAccent(accent) {
+  const selectedAccent = ACCENT_PRESETS.includes(accent) ? accent : DEFAULT_ACCENT;
+  const displayName = selectedAccent[0].toUpperCase() + selectedAccent.slice(1);
+  document.documentElement.dataset.accent = selectedAccent;
+  accentToggle.setAttribute("aria-label", `Choose accent color, currently ${displayName}`);
+  accentToggle.title = `${displayName} accent`;
+  for (const option of accentOptions) {
+    option.setAttribute("aria-pressed", String(option.dataset.accent === selectedAccent));
   }
+  return selectedAccent;
+}
+
+function setAccentPaletteOpen(isOpen) {
+  accentPalette.hidden = !isOpen;
+  accentToggle.setAttribute("aria-expanded", String(isOpen));
+}
+
+function normalizeUiScale(value) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) {
+    return DEFAULT_UI_SCALE;
+  }
+  const stepped = Math.round(numeric / UI_SCALE_STEP) * UI_SCALE_STEP;
+  return Number(Math.min(MAX_UI_SCALE, Math.max(MIN_UI_SCALE, stepped)).toFixed(1));
+}
+
+function applyUiScale(value) {
+  uiScale = normalizeUiScale(value);
+  document.documentElement.style.zoom = String(uiScale);
+  scaleDecreaseButton.disabled = uiScale <= MIN_UI_SCALE;
+  scaleIncreaseButton.disabled = uiScale >= MAX_UI_SCALE;
+}
+
+async function saveSettings(message = "Settings saved") {
+  pendingSettingsSave = settingsSnapshot();
+  pendingSettingsSaveMessage = message;
+  status.textContent = "";
+
+  if (!settingsSaveTask) {
+    settingsSaveTask = (async () => {
+      while (pendingSettingsSave) {
+        const settings = pendingSettingsSave;
+        const saveMessage = pendingSettingsSaveMessage;
+        pendingSettingsSave = undefined;
+        try {
+          await chrome.storage.local.set(settings);
+          if (!pendingSettingsSave) {
+            status.textContent = saveMessage;
+          }
+        } catch (error) {
+          console.error("Could not save audio settings:", error);
+          if (!pendingSettingsSave) {
+            status.textContent = "Could not save settings";
+          }
+        }
+      }
+    })().finally(() => {
+      settingsSaveTask = undefined;
+    });
+  }
+  await settingsSaveTask;
 }
 
 function stepControl(key, direction) {
@@ -203,6 +278,32 @@ function handleSliderInput(key, dragState) {
   );
   control.setAttribute("aria-valuenow", String(accessibleValue));
   control.setAttribute("aria-valuetext", formatValue(key, value));
+  saveSettings();
+}
+
+function updateValueControl(key, value) {
+  const control = sliders[key];
+  control.value = String(positionAtValue(key, value));
+  const accessibleValue = Math.min(
+    sliderRanges[key].max,
+    Math.max(sliderRanges[key].min, value)
+  );
+  control.setAttribute("aria-valuenow", String(accessibleValue));
+  control.setAttribute("aria-valuetext", formatValue(key, value));
+}
+
+function handleNumberInput(key) {
+  const field = valueFields[key];
+  if (!Number.isFinite(field.valueAsNumber)) {
+    return;
+  }
+
+  const value = normalizeValue(key, field.valueAsNumber);
+  if (value === currentSettings[key]) {
+    return;
+  }
+  currentSettings[key] = value;
+  updateValueControl(key, value);
   saveSettings();
 }
 
@@ -271,6 +372,7 @@ for (const [key, control] of Object.entries(sliders)) {
   });
   valueFields[key].addEventListener("input", (event) => {
     resizeValueField(event.currentTarget, 1);
+    handleNumberInput(key);
   });
   valueFields[key].addEventListener("blur", (event) => {
     resizeValueField(event.currentTarget);
@@ -296,6 +398,37 @@ resetButton.addEventListener("click", () => {
 });
 
 applyTheme(DEFAULT_THEME);
+applyAccent(DEFAULT_ACCENT);
+accentToggle.addEventListener("click", () => {
+  setAccentPaletteOpen(accentPalette.hidden);
+});
+
+for (const option of accentOptions) {
+  option.addEventListener("click", async () => {
+    const accent = applyAccent(option.dataset.accent);
+    setAccentPaletteOpen(false);
+    try {
+      await chrome.storage.local.set({ accent });
+    } catch (error) {
+      console.error("Could not save the accent color:", error);
+      status.textContent = "Could not save the accent color";
+    }
+  });
+}
+
+document.addEventListener("click", (event) => {
+  if (!accentControl.contains(event.target)) {
+    setAccentPaletteOpen(false);
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !accentPalette.hidden) {
+    setAccentPaletteOpen(false);
+    accentToggle.focus();
+  }
+});
+
 themeToggle.addEventListener("click", async () => {
   const nextTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   applyTheme(nextTheme);
@@ -307,26 +440,167 @@ themeToggle.addEventListener("click", async () => {
   }
 });
 
+scaleDecreaseButton.addEventListener("click", async () => {
+  await saveUiScale(uiScale - UI_SCALE_STEP);
+});
+
+scaleIncreaseButton.addEventListener("click", async () => {
+  await saveUiScale(uiScale + UI_SCALE_STEP);
+});
+
+async function saveUiScale(value) {
+  applyUiScale(value);
+  try {
+    await chrome.storage.local.set({ uiScale });
+  } catch (error) {
+    console.error("Could not save popup size:", error);
+    status.textContent = "Could not save popup size";
+  }
+}
+
 chrome.storage.local.get(STORAGE_DEFAULTS).then(async (storedSettings) => {
   displaySettings({ ...DEFAULTS, ...storedSettings });
   applyTheme(storedSettings.theme);
+  const accent = applyAccent(storedSettings.accent);
+  applyUiScale(storedSettings.uiScale);
   const normalized = settingsSnapshot();
-  if (Object.keys(DEFAULTS).some((key) => storedSettings[key] !== normalized[key])) {
-    await chrome.storage.local.set(normalized);
+  const hasUnnormalizedSettings = Object.keys(DEFAULTS)
+    .some((key) => storedSettings[key] !== normalized[key]);
+  if (
+    hasUnnormalizedSettings
+    || storedSettings.accent !== accent
+    || storedSettings.uiScale !== uiScale
+  ) {
+    await chrome.storage.local.set({ ...normalized, accent, uiScale });
   }
 }).catch((error) => {
   console.error("Could not load audio settings:", error);
   applyTheme(DEFAULT_THEME);
+  applyAccent(DEFAULT_ACCENT);
+  applyUiScale(DEFAULT_UI_SCALE);
   status.textContent = "Could not load settings";
 });
 
+function setWaveformState(state) {
+  if (waveform) {
+    waveform.dataset.state = state;
+  }
+}
+
 function showAnalysis(analysis) {
-  if (!analysis || !analysis.active) {
-    detectedKey.textContent = "No key detected";
+  if (analysis && analysis.capturing) {
+    captureActive = true;
+    updateCaptureButton();
+    setWaveformState(analysis.audible ? "active" : "listening");
+    detectedKey.textContent = analysis.audible
+      ? analysis.key || "Analyzing…"
+      : "Listening…";
     return;
   }
+  if (!analysis || !analysis.active) {
+    setWaveformState(captureActive ? "listening" : "idle");
+    detectedKey.textContent = captureActive ? "Listening…" : "No key detected";
+    return;
+  }
+  setWaveformState("active");
   detectedKey.textContent = analysis.key || "Analyzing…";
 }
+
+function updateCaptureButton(label) {
+  captureToggle.textContent = label || (captureActive ? "Stop listening" : "Listen to tab");
+  captureToggle.setAttribute("aria-pressed", String(captureActive));
+}
+
+function showCaptureError(error) {
+  const message = error && error.message
+    ? error.message
+    : "The tab audio capture could not be started.";
+  setWaveformState("idle");
+  detectedKey.textContent = "Audio capture unavailable";
+  detectedKey.title = message;
+  status.textContent = message;
+  status.classList.remove("visually-hidden");
+}
+
+async function setPageCaptureMode(active) {
+  if (activeTabId === undefined) {
+    return;
+  }
+  await chrome.scripting.executeScript({
+    target: { tabId: activeTabId, allFrames: true },
+    func: (isActive) => {
+      if (typeof globalThis.__asherAudioSetTabCaptureActive === "function") {
+        globalThis.__asherAudioSetTabCaptureActive(isActive);
+      }
+    },
+    args: [active]
+  });
+}
+
+async function startTabCapture() {
+  if (activeTabId === undefined) {
+    throw new Error("There is no active tab to capture.");
+  }
+  const captures = await chrome.tabCapture.getCapturedTabs();
+  const alreadyCapturing = captures.some((capture) =>
+    capture.tabId === activeTabId && capture.status === "active"
+  );
+  if (!alreadyCapturing) {
+    const response = await chrome.runtime.sendMessage({
+      type: "capture:start",
+      tabId: activeTabId
+    });
+    if (!response || !response.ok) {
+      throw new Error(response && response.error
+        ? response.error
+        : "The tab audio processor did not start.");
+    }
+  }
+  await setPageCaptureMode(true);
+  captureActive = true;
+  updateCaptureButton();
+  status.textContent = "";
+  status.classList.add("visually-hidden");
+  detectedKey.removeAttribute("title");
+  showAnalysis({ active: true, capturing: true, audible: false, key: null });
+}
+
+async function stopTabCapture() {
+  if (activeTabId === undefined) {
+    throw new Error("There is no active tab to stop capturing.");
+  }
+  const response = await chrome.runtime.sendMessage({
+    type: "capture:stop",
+    tabId: activeTabId
+  });
+  if (!response || !response.ok) {
+    throw new Error(response && response.error
+      ? response.error
+      : "The tab audio processor did not stop.");
+  }
+  captureActive = false;
+  updateCaptureButton();
+  showAnalysis(null);
+}
+
+captureToggle.addEventListener("click", async () => {
+  captureToggle.disabled = true;
+  updateCaptureButton(captureActive ? "Stopping…" : "Starting…");
+  try {
+    if (captureActive) {
+      await stopTabCapture();
+    } else {
+      await startTabCapture();
+    }
+  } catch (error) {
+    console.error("Could not change tab audio capture:", error);
+    captureActive = false;
+    updateCaptureButton("Retry listening");
+    showCaptureError(error);
+  } finally {
+    captureToggle.disabled = false;
+  }
+});
 
 async function loadAnalysis() {
   try {
@@ -336,11 +610,50 @@ async function loadAnalysis() {
       showAnalysis(null);
       return;
     }
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId: activeTabId, allFrames: true },
+        files: ["key-analysis.js", "content.js"]
+      });
+    } catch (error) {
+      console.warn("Could not activate media controls on this tab:", error);
+      status.textContent = "Media controls may be unavailable on this page";
+    }
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId: activeTabId, allFrames: true },
+        world: "MAIN",
+        files: ["page-speed-control.js"]
+      });
+    } catch (error) {
+      console.warn("Could not activate page-side speed controls on this tab:", error);
+    }
+    try {
+      await startTabCapture();
+    } catch (error) {
+      console.error("Could not capture audio from the active tab:", error);
+      captureActive = false;
+      updateCaptureButton("Retry listening");
+      showCaptureError(error);
+      const analysis = await chrome.runtime.sendMessage({
+        type: "analysis:get",
+        tabId: activeTabId
+      });
+      if (analysis && analysis.active) {
+        showAnalysis(analysis);
+      }
+      return;
+    }
     const analysis = await chrome.runtime.sendMessage({
       type: "analysis:get",
       tabId: activeTabId
     });
-    showAnalysis(analysis);
+    showAnalysis(analysis || {
+      active: true,
+      capturing: true,
+      audible: false,
+      key: null
+    });
   } catch (error) {
     console.error("Could not load audio analysis:", error);
     showAnalysis(null);
@@ -349,7 +662,13 @@ async function loadAnalysis() {
 
 chrome.runtime.onMessage.addListener((message) => {
   if (message.type === "analysis:update" && message.tabId === activeTabId) {
-    showAnalysis(message.analysis);
+    if (message.analysis && message.analysis.capturing) {
+      showAnalysis(message.analysis);
+    } else {
+      captureActive = false;
+      updateCaptureButton();
+      showAnalysis(message.analysis);
+    }
   }
 });
 

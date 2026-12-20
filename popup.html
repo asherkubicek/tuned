@@ -10,26 +10,52 @@
     <main>
       <header class="header">
         <div class="brand-area">
-          <a
-            class="brand-icon"
-            href="https://www.youtube.com/watch?v=dQw4w9WgXcQ"
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="Open Never Gonna Give You Up on YouTube."
-            title="Open the music video on YouTube"
-          >♫</a>
-          <span class="brand-name">
-            <span class="brand-word">
-              <span>A</span><span>S</span><span>H</span><span>E</span><span>R</span>
+          <div class="brand-title">
+            <a
+              class="brand-icon"
+              href="https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Open Never Gonna Give You Up on YouTube."
+              title="Open the music video on YouTube"
+            >♫</a>
+            <span class="brand-name">
+              <span class="brand-word">
+                <span>A</span><span>S</span><span>H</span><span>E</span><span>R</span>
+              </span>
+              <span class="brand-word">
+                <span>A</span><span>U</span><span>D</span><span>I</span><span>O</span>
+              </span>
             </span>
-            <span class="brand-word">
-              <span>A</span><span>U</span><span>D</span><span>I</span><span>O</span>
-            </span>
-          </span>
+          </div>
+          <div class="waveform" data-state="idle" aria-hidden="true">
+            <span class="waveform-bar"></span>
+            <span class="waveform-bar"></span>
+            <span class="waveform-bar"></span>
+            <span class="waveform-bar"></span>
+            <span class="waveform-bar"></span>
+            <span class="waveform-bar"></span>
+            <span class="waveform-bar"></span>
+            <span class="waveform-bar"></span>
+            <span class="waveform-bar"></span>
+            <span class="waveform-bar"></span>
+            <span class="waveform-bar"></span>
+            <span class="waveform-bar"></span>
+            <span class="waveform-bar"></span>
+            <span class="waveform-bar"></span>
+            <span class="waveform-bar"></span>
+            <span class="waveform-bar"></span>
+            <span class="waveform-bar"></span>
+            <span class="waveform-bar"></span>
+            <span class="waveform-bar"></span>
+            <span class="waveform-bar"></span>
+            <span class="waveform-bar"></span>
+          </div>
         </div>
         <section class="analysis-panel" aria-label="Detected music key">
           <span class="analysis-label">KEY</span>
-          <strong id="detected-key">Analyzing…</strong>
+          <strong id="detected-key">Starting…</strong>
+          <button id="capture-toggle" type="button" aria-pressed="false">Listen to tab</button>
         </section>
       </header>
       <div class="control">
@@ -79,14 +105,38 @@
         </span>
       </div>
       <div class="footer-controls">
+        <div class="accent-control">
+          <button
+            id="accent-toggle"
+            type="button"
+            aria-label="Choose accent color"
+            aria-expanded="false"
+            aria-controls="accent-palette"
+            title="Choose accent color"
+          ></button>
+          <div id="accent-palette" class="accent-palette" role="group" aria-label="Accent colors" hidden>
+            <button type="button" class="accent-option" data-accent="blue" aria-label="Blue accent" title="Blue"></button>
+            <button type="button" class="accent-option" data-accent="red" aria-label="Red accent" title="Red"></button>
+            <button type="button" class="accent-option" data-accent="orange" aria-label="Orange accent" title="Orange"></button>
+            <button type="button" class="accent-option" data-accent="yellow" aria-label="Yellow accent" title="Yellow"></button>
+            <button type="button" class="accent-option" data-accent="green" aria-label="Green accent" title="Green"></button>
+            <button type="button" class="accent-option" data-accent="cyan" aria-label="Cyan accent" title="Cyan"></button>
+            <button type="button" class="accent-option" data-accent="purple" aria-label="Purple accent" title="Purple"></button>
+            <button type="button" class="accent-option" data-accent="monochrome" aria-label="Monochrome accent" title="Monochrome"></button>
+          </div>
+        </div>
         <button id="reset" type="button">Reset</button>
-        <button
-          id="theme-toggle"
-          type="button"
-          aria-label="Switch to light mode"
-          title="Switch to light mode"
-          aria-pressed="false"
-        ></button>
+        <div class="display-controls">
+          <button id="scale-decrease" type="button" aria-label="Decrease popup size" title="Decrease popup size">−</button>
+          <button id="scale-increase" type="button" aria-label="Increase popup size" title="Increase popup size">+</button>
+          <button
+            id="theme-toggle"
+            type="button"
+            aria-label="Switch to light mode"
+            title="Switch to light mode"
+            aria-pressed="false"
+          ></button>
+        </div>
       </div>
       <p id="status" class="visually-hidden" role="status" aria-live="polite"></p>
     </main>

@@ -1,3 +1,10 @@
+(() => {
+const initializedFlag = "__asherAudioContentScriptInitialized";
+if (globalThis[initializedFlag]) {
+  return;
+}
+globalThis[initializedFlag] = true;
+
 const DEFAULTS = {
   speed: 1,
   preservePitch: false,
@@ -6,37 +13,167 @@ const DEFAULTS = {
 };
 
 const graphs = new WeakMap();
+const graphFailures = new WeakSet();
+const failedSources = new WeakMap();
+const watchedMedia = new WeakSet();
+const nativeOnlyMedia = new WeakSet();
+const fallbackVolumes = new WeakMap();
 const activeMedia = new Set();
+let tabCaptureActive = false;
 let settings = { ...DEFAULTS };
+let settingsLoaded = false;
 let lastAnalysisReport = 0;
 let hasReportedActive = false;
-const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
-const MAJOR_PROFILE = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
-const MINOR_PROFILE = [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
 
-function applySettings(media, graph) {
-  media.playbackRate = Math.min(16, Math.max(0.0625, Number(settings.speed) || 1));
-  media.preservesPitch = Boolean(settings.preservePitch);
+function publishPageSpeedSettings() {
+  if (!settingsLoaded) {
+    return;
+  }
+  window.postMessage({
+    source: "__asherAudioPageSpeedBridge",
+    type: "settings:update",
+    speed: settings.speed,
+    preservePitch: settings.preservePitch
+  }, "*");
+}
+
+window.addEventListener("message", (event) => {
+  const message = event.data;
+  if (
+    event.source === window
+    && message
+    && message.source === "__asherAudioPageSpeedBridge"
+    && message.type === "settings:request"
+  ) {
+    publishPageSpeedSettings();
+  }
+});
+
+function applyPlaybackSettings(media) {
+  try {
+    media.playbackRate = Math.min(16, Math.max(0.0625, Number(settings.speed) || 1));
+  } catch (error) {
+    console.error("Could not set media playback speed:", error);
+  }
+  try {
+    media.preservesPitch = Boolean(settings.preservePitch);
+  } catch (error) {
+    console.error("Could not set media pitch preservation:", error);
+  }
+}
+
+function enforcePlaybackRate(media) {
+  const desiredRate = Math.min(16, Math.max(0.0625, Number(settings.speed) || 1));
+  if (Math.abs(media.playbackRate - desiredRate) > 0.001) {
+    applyPlaybackSettings(media);
+  }
+}
+
+function applyGraphSettings(graph) {
   graph.filter.gain.setTargetAtTime(
-    settings.bass,
+    tabCaptureActive ? 0 : settings.bass,
     graph.context.currentTime,
     0.015
   );
   graph.gain.gain.setTargetAtTime(
-    settings.volume / 100,
+    tabCaptureActive ? 1 : settings.volume / 100,
     graph.context.currentTime,
     0.015
   );
 }
 
+function applyFallbackVolume(media) {
+  if (tabCaptureActive) {
+    restoreFallbackVolume(media);
+    return;
+  }
+  if (!fallbackVolumes.has(media)) {
+    fallbackVolumes.set(media, media.volume);
+  }
+  try {
+    media.volume = Math.min(1, Math.max(0, settings.volume / 100));
+  } catch (error) {
+    console.error("Could not set native media volume:", error);
+  }
+}
+
+function restoreFallbackVolume(media) {
+  if (fallbackVolumes.has(media)) {
+    try {
+      media.volume = fallbackVolumes.get(media);
+    } catch (error) {
+      console.error("Could not restore native media volume:", error);
+    }
+    fallbackVolumes.delete(media);
+  }
+}
+
+function canProcessWithWebAudio(media) {
+  const source = media.currentSrc || media.src;
+  if (!source) {
+    return Boolean(media.srcObject);
+  }
+
+  try {
+    const sourceUrl = new URL(source, document.baseURI);
+    return sourceUrl.origin === location.origin
+      || sourceUrl.protocol === "data:"
+      || media.crossOrigin !== null;
+  } catch (error) {
+    console.warn("Could not inspect media source; using native playback controls:", error);
+    return false;
+  }
+}
+
+function watchMediaSource(media) {
+  if (watchedMedia.has(media)) {
+    return;
+  }
+  watchedMedia.add(media);
+  const retryAttachment = () => {
+    const source = media.currentSrc || media.src;
+    if (graphFailures.has(media) && failedSources.get(media) === source) {
+      return;
+    }
+    graphFailures.delete(media);
+    failedSources.delete(media);
+    attachMedia(media);
+  };
+  media.addEventListener("loadstart", retryAttachment);
+  media.addEventListener("loadedmetadata", retryAttachment);
+  media.addEventListener("emptied", retryAttachment);
+  media.addEventListener("ratechange", () => enforcePlaybackRate(media));
+}
+
 function attachMedia(media) {
-  if (graphs.has(media)) {
-    applySettings(media, graphs.get(media));
+  applyPlaybackSettings(media);
+  watchMediaSource(media);
+  const existingGraph = graphs.get(media);
+  if (tabCaptureActive) {
+    if (existingGraph) {
+      applyGraphSettings(existingGraph);
+    }
+    restoreFallbackVolume(media);
+    return;
+  }
+  if (existingGraph) {
+    applyGraphSettings(existingGraph);
     return;
   }
 
-  const context = new AudioContext();
+  const canProcess = canProcessWithWebAudio(media);
+  if (graphFailures.has(media) || !canProcess) {
+    if (!canProcess && (media.currentSrc || media.src) && !nativeOnlyMedia.has(media)) {
+      nativeOnlyMedia.add(media);
+      console.info("This media source cannot be routed through Web Audio; using native playback controls.");
+    }
+    applyFallbackVolume(media);
+    return;
+  }
+
+  let context;
   try {
+    context = new AudioContext();
     const source = context.createMediaElementSource(media);
     const filter = context.createBiquadFilter();
     const gain = context.createGain();
@@ -64,6 +201,9 @@ function attachMedia(media) {
       history: []
     };
     graphs.set(media, graph);
+    failedSources.delete(media);
+    nativeOnlyMedia.delete(media);
+    restoreFallbackVolume(media);
     const resumeContext = () => {
       if (context.state === "suspended") {
         context.resume().catch((error) => {
@@ -80,12 +220,17 @@ function attachMedia(media) {
     if (!media.paused && !media.ended) {
       activeMedia.add(media);
     }
-    applySettings(media, graph);
+    applyGraphSettings(graph);
     resumeContext();
   } catch (error) {
-    context.close().catch((closeError) => {
-      console.error("Could not close failed audio context:", closeError);
-    });
+    graphFailures.add(media);
+    failedSources.set(media, media.currentSrc || media.src);
+    if (context) {
+      context.close().catch((closeError) => {
+        console.error("Could not close failed audio context:", closeError);
+      });
+    }
+    applyFallbackVolume(media);
     console.error("Could not create an audio graph for media:", error);
   }
 }
@@ -94,9 +239,21 @@ function scan(root) {
   if (root instanceof HTMLMediaElement) {
     attachMedia(root);
   }
-  if (root.querySelectorAll) {
-    root.querySelectorAll("video, audio").forEach(attachMedia);
+  if (!root.querySelectorAll) {
+    return;
   }
+
+  if (root.shadowRoot) {
+    observeRoot(root.shadowRoot);
+    scan(root.shadowRoot);
+  }
+  root.querySelectorAll("video, audio").forEach(attachMedia);
+  root.querySelectorAll("*").forEach((element) => {
+    if (element.shadowRoot) {
+      observeRoot(element.shadowRoot);
+      scan(element.shadowRoot);
+    }
+  });
 }
 
 function measureLevel(graph) {
@@ -106,93 +263,6 @@ function measureLevel(graph) {
     energy += graph.samples[index] * graph.samples[index];
   }
   return Math.sqrt(energy / graph.samples.length);
-}
-
-function readChroma(graph) {
-  graph.analyser.getFloatFrequencyData(graph.spectrum);
-  const chroma = Array(12).fill(0);
-  const binFrequency = graph.context.sampleRate / graph.analyser.fftSize;
-  const peaks = [];
-  let total = 0;
-
-  for (let bin = 2; bin < graph.spectrum.length - 1; bin += 1) {
-    const frequency = bin * binFrequency;
-    const decibels = graph.spectrum[bin];
-    if (
-      frequency < 70
-      || frequency > 1800
-      || decibels < -55
-      || decibels < graph.spectrum[bin - 1]
-      || decibels < graph.spectrum[bin + 1]
-    ) {
-      continue;
-    }
-
-    const left = graph.spectrum[bin - 1];
-    const right = graph.spectrum[bin + 1];
-    const denominator = left - 2 * decibels + right;
-    const offset = denominator === 0
-      ? 0
-      : Math.max(-0.5, Math.min(0.5, 0.5 * (left - right) / denominator));
-    const peakFrequency = (bin + offset) * binFrequency;
-    const midi = Math.round(69 + 12 * Math.log2(peakFrequency / 440));
-    peaks.push({
-      pitch: (midi % 12 + 12) % 12,
-      energy: 10 ** (decibels / 20)
-    });
-  }
-
-  peaks.sort((left, right) => right.energy - left.energy);
-  for (const peak of peaks.slice(0, 8)) {
-    chroma[peak.pitch] += peak.energy;
-    total += peak.energy;
-  }
-  return total > 0 ? chroma.map((value) => value / total) : null;
-}
-
-function estimateKey(history, now) {
-  const recent = history.filter((entry) => now - entry.at <= 30000);
-  if (recent.length < 12 || recent[recent.length - 1].at - recent[0].at < 2000) {
-    return null;
-  }
-
-  const pitchClasses = Array(12).fill(0);
-  for (const entry of recent) {
-    for (let pitch = 0; pitch < 12; pitch += 1) {
-      pitchClasses[pitch] += entry.chroma[pitch];
-    }
-  }
-  const loudestPitch = Math.max(...pitchClasses);
-  if (pitchClasses.filter((energy) => energy >= loudestPitch * 0.08).length < 3) {
-    return null;
-  }
-
-  const profiles = [
-    { name: "major", values: MAJOR_PROFILE },
-    { name: "minor", values: MINOR_PROFILE }
-  ];
-  const mean = pitchClasses.reduce((sum, energy) => sum + energy, 0) / 12;
-  let best = null;
-  for (let tonic = 0; tonic < 12; tonic += 1) {
-    for (const profile of profiles) {
-      const profileMean = profile.values.reduce((sum, value) => sum + value, 0) / 12;
-      let covariance = 0;
-      let pitchVariance = 0;
-      let profileVariance = 0;
-      for (let pitch = 0; pitch < 12; pitch += 1) {
-        const centeredPitch = pitchClasses[(pitch + tonic) % 12] - mean;
-        const centeredProfile = profile.values[pitch] - profileMean;
-        covariance += centeredPitch * centeredProfile;
-        pitchVariance += centeredPitch * centeredPitch;
-        profileVariance += centeredProfile * centeredProfile;
-      }
-      const score = covariance / Math.sqrt(pitchVariance * profileVariance);
-      if (!best || score > best.score) {
-        best = { tonic, mode: profile.name, score };
-      }
-    }
-  }
-  return best ? `${NOTE_NAMES[best.tonic]} ${best.mode}` : null;
 }
 
 function reportAnalysis(analysis) {
@@ -214,7 +284,7 @@ function analyzeMedia() {
       continue;
     }
     const level = measureLevel(graph);
-    const chroma = readChroma(graph);
+    const chroma = globalThis.__asherAudioKeyAnalysis.readChroma(graph);
     if (chroma) {
       graph.history.push({ chroma, at: now });
       while (graph.history.length && now - graph.history[0].at > 30000) {
@@ -242,7 +312,9 @@ function analyzeMedia() {
   hasReportedActive = true;
   reportAnalysis({
     active: true,
-    key: loudest ? estimateKey(loudest.graph.history, now) : null
+    key: loudest
+      ? globalThis.__asherAudioKeyAnalysis.estimateKey(loudest.graph.history, now)
+      : null
   });
 }
 
@@ -255,9 +327,13 @@ chrome.storage.local.get(DEFAULTS).then((storedSettings) => {
     bass: Math.min(40, Math.max(-40, Number(storedSettings.bass) || 0)),
     volume: Math.min(1000, Math.max(0, Number(storedSettings.volume) || 0))
   };
+  settingsLoaded = true;
+  publishPageSpeedSettings();
   scan(document);
 }).catch((error) => {
   console.error("Could not load audio settings:", error);
+  settingsLoaded = true;
+  publishPageSpeedSettings();
   scan(document);
 });
 
@@ -266,23 +342,30 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     return;
   }
 
+  let pageSpeedSettingsChanged = false;
   for (const key of Object.keys(DEFAULTS)) {
     if (changes[key]) {
       const value = changes[key].newValue ?? DEFAULTS[key];
       if (key === "speed") {
         settings.speed = Math.min(16, Math.max(0.0625, Number(value) || 1));
+        pageSpeedSettingsChanged = true;
       } else if (key === "bass") {
         settings.bass = Math.min(40, Math.max(-40, Number(value) || 0));
       } else if (key === "volume") {
         settings.volume = Math.min(1000, Math.max(0, Number(value) || 0));
       } else {
         settings.preservePitch = Boolean(value);
+        pageSpeedSettingsChanged = true;
       }
     }
   }
-  document.querySelectorAll("video, audio").forEach(attachMedia);
+  if (pageSpeedSettingsChanged) {
+    publishPageSpeedSettings();
+  }
+  scan(document);
 });
 
+const observedRoots = new WeakSet();
 const observer = new MutationObserver((mutations) => {
   for (const mutation of mutations) {
     for (const node of mutation.removedNodes) {
@@ -301,5 +384,29 @@ const observer = new MutationObserver((mutations) => {
   }
 });
 
-observer.observe(document.documentElement, { childList: true, subtree: true });
+function observeRoot(root) {
+  if (observedRoots.has(root)) {
+    return;
+  }
+  observedRoots.add(root);
+  observer.observe(root, { childList: true, subtree: true });
+}
+
+function setTabCaptureActive(active) {
+  tabCaptureActive = Boolean(active);
+  scan(document);
+}
+
+globalThis.__asherAudioSetTabCaptureActive = setTabCaptureActive;
+observeRoot(document.documentElement);
+if (window.top === window) {
+  chrome.runtime.sendMessage({ type: "capture:status:get" }).then((capture) => {
+    if (capture && capture.active) {
+      setTabCaptureActive(true);
+    }
+  }).catch((error) => {
+    console.error("Could not check tab audio processing status:", error);
+  });
+}
 setInterval(analyzeMedia, 250);
+})();

@@ -1,31 +1,96 @@
 # Asher Audio
 
-Asher Audio is a no-build Manifest V3 Chrome extension that adjusts audio and
-video playback in web pages.
+Asher Audio is a no-build Manifest V3 Chrome extension that adjusts and
+analyzes audio playback in the active tab. Requires Chrome 116+ for offscreen
+`tabCapture` stream consumption.
 
 ## Architecture
 
-- `content.js` runs in every matching frame and attaches to existing or
-  dynamically added audio and video elements.
-- Each media element uses a Web Audio graph with a low-shelf BiquadFilter at
-  120 Hz and a GainNode.
-- `background.js` combines key-analysis updates from frames for the popup.
-- Popup and content-script settings are stored with `chrome.storage.local`.
+- `background.js` (MV3 service worker) manages the single `offscreen.html`
+  document (`reasons: ["USER_MEDIA"]`), starts/stops `tabCapture` via
+  `chrome.tabCapture.getMediaStreamId`, aggregates key-analysis updates from
+  content scripts and offscreen capture (using synthetic `frameId = -1` for
+  offscreen, expiring entries after 1500 ms), coalesces `bass`/`volume` storage
+  updates to offscreen, and notifies tab frames via
+  `globalThis.__asherAudioSetTabCaptureActive`.
+- `offscreen.html` / `offscreen.js` consume the captured tab stream through
+  `lowshelf` (120 Hz) → `GainNode` → speakers, plus a muted `AnalyserNode`
+  (`fftSize = 4096`, `smoothingTimeConstant = 0.12`, post-gain). Only `bass`
+  and `volume` apply here; a `settingsVersion` guard prevents startup races
+  from overwriting newer updates.
+- `key-analysis.js` is shared by `offscreen.html` and `content.js`. It extracts
+  12-bin chroma from FFT peaks (70–1800 Hz, ≥ −55 dB, top 8 peaks) and scores
+  all 24 major/minor keys via Krumhansl-Schmuckler Pearson correlation over a
+  30-second rolling window.
+- `content.js` runs in all matching frames (`document_idle`,
+  `match_origin_as_fallback: true`). It discovers `<audio>`/`<video>` elements
+  in documents and open shadow roots (plus dynamic additions via
+  `MutationObserver`), applies `playbackRate` (0.0625–16) and `preservesPitch`,
+  builds per-element Web Audio graphs (pre-gain analysis) when allowed by CORS,
+  falls back to native `media.volume` (`[0, 1]`) otherwise, and disables its
+  own bass/gain processing while tab capture is active. It also bridges
+  `speed`/`preservePitch` to `page-speed-control.js` over `window.postMessage`.
+- `page-speed-control.js` runs in the `MAIN` world at `document_start`
+  (`all_frames: true`, `match_origin_as_fallback: true`). It patches
+  `HTMLMediaElement.prototype.play`, `AudioContext.prototype.createBufferSource`,
+  and `AudioBufferSourceNode.prototype.start` to control detached media
+  elements and Web Audio buffer sources. Buffer sources shift pitch when speed
+  changes because Web Audio has no `preservesPitch`.
+- `popup.html` / `popup.css` / `popup.js` persist audio and UI settings in
+  `chrome.storage.local` (coalescing/serializing audio writes), inject
+  `key-analysis.js`, `content.js`, and `page-speed-control.js` into the active
+  tab's frames on open (falling back when site access is restricted), and start
+  or manage tab capture.
 
 ## Popup controls
 
-- Speed slider: 0.25x–2.5x, default 1x. The editable value supports
-  0.0625x–16x.
-- Preserve-pitch checkbox: off by default; controls `media.preservesPitch`.
-- Bass slider: −15 to +15 dB, default 0 dB. The editable value supports
-  −40 to +40 dB.
-- Volume slider: 0%–300%, default 100%. The editable value supports 0%–1000%.
-- Sliders snap to their defaults when dragged across them. Reset restores
-  defaults, and the theme toggle switches between dark and light appearance.
-- The popup displays the detected key.
+- **Header:** Bouncing `♫` link and `ASHER AUDIO` brand words (smaller bounce
+  under `prefers-reduced-motion`), decorative 21-bar CSS waveform graphic below
+  the brand title reflecting `idle` / `listening` / `active` state (animations
+  disabled under `prefers-reduced-motion`), and the key-analysis panel with
+  detected key and **Listen to tab** / **Stop listening** toggle.
+- **Speed slider:** 0.25x–2.5x, default 1x; editable value supports 0.0625x–16x.
+- **Preserve pitch:** checkbox, off by default; controls `media.preservesPitch`
+  on media elements only.
+- **Bass slider:** −15 to +15 dB, default 0 dB (120 Hz low-shelf); editable
+  value supports −40 to +40 dB and applies while typing.
+- **Volume slider:** 0%–300%, default 100%; editable value supports 0%–1000%
+  and applies while typing.
+- **Sliders & footer:** Sliders snap to defaults when dragged across the center
+  and reset on double-click; **Reset** restores audio defaults. Theme
+  (dark/light), accent preset (blue default, red, orange, yellow, green, cyan,
+  purple, monochrome), and popup scale (90%–130% in 10% steps) persist across
+  tabs.
+
+## Known constraints
+
+- Chromium always shows a tab-sharing indicator during `chrome.tabCapture`; it
+  cannot be hidden by an extension.
+- `page-speed-control.js` does not patch `new AudioBufferSourceNode(...)`,
+  `BaseAudioContext.prototype.createBufferSource`, `OfflineAudioContext`, or
+  other Web Audio nodes (`AudioWorkletNode`, `OscillatorNode`, etc.).
+- DRM-protected media and browser-internal pages remain unavailable.
+- Invalid `volume` values in `normalizeSettings` coerce to `0`, whereas invalid
+  `speed`/`bass` coerce to defaults (`1`/`0`).
 
 ## Validation
 
-Load the repository folder as an unpacked extension from `chrome://extensions`.
-Check playback controls on a page with media, including media in embedded
-frames and elements added dynamically.
+Run automated checks:
+
+```sh
+node --test tests/page-speed-control.test.cjs
+node --check background.js
+node --check offscreen.js
+node --check key-analysis.js
+node --check content.js
+node --check page-speed-control.js
+node --check popup.js
+git diff --check
+```
+
+Manual checks: load the repo folder unpacked from `chrome://extensions` in
+Chrome 116+, then verify popup layout (dark/light themes, accents, 90%–130%
+scale, waveform states), tab capture and key analysis (including SoundCloud
+pages without exposed media elements), audio return to speakers, capture
+stop/move, and native speed controls on embedded frames, open shadow roots, and
+dynamically added media.

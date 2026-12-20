@@ -2,8 +2,9 @@
   "manifest_version": 3,
   "name": "Asher Audio",
   "version": "0.1.0",
+  "minimum_chrome_version": "116",
   "description": "Control and analyze audio from web media.",
-  "permissions": ["storage"],
+  "permissions": ["storage", "activeTab", "scripting", "tabCapture", "offscreen"],
   "host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "background.js"
@@ -25,7 +26,15 @@
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["content.js"],
+      "js": ["page-speed-control.js"],
+      "all_frames": true,
+      "match_origin_as_fallback": true,
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["<all_urls>"],
+      "js": ["key-analysis.js", "content.js"],
       "all_frames": true,
       "match_origin_as_fallback": true,
       "run_at": "document_idle"

@@ -1,0 +1,229 @@
+const DEFAULTS = {
+  speed: 1,
+  preservePitch: false,
+  bass: 0,
+  volume: 100
+};
+
+let settings = { ...DEFAULTS };
+let activeCapture;
+let settingsVersion = 0;
+
+function normalizeSettings(storedSettings) {
+  return {
+    ...DEFAULTS,
+    ...storedSettings,
+    speed: Math.min(16, Math.max(0.0625, Number(storedSettings.speed) || 1)),
+    bass: Math.min(40, Math.max(-40, Number(storedSettings.bass) || 0)),
+    volume: Math.min(1000, Math.max(0, Number(storedSettings.volume) || 0))
+  };
+}
+
+function applySettings() {
+  if (!activeCapture) {
+    return;
+  }
+  const { context, filter, gain } = activeCapture;
+  filter.gain.setTargetAtTime(settings.bass, context.currentTime, 0.015);
+  gain.gain.setTargetAtTime(settings.volume / 100, context.currentTime, 0.015);
+}
+
+function reportAnalysis(analysis, tabId) {
+  chrome.runtime.sendMessage({
+    type: "analysis:report",
+    tabId,
+    analysis
+  }).catch((error) => {
+    console.error("Could not report captured audio analysis:", error);
+  });
+}
+
+function reportCaptureEnded(tabId) {
+  chrome.runtime.sendMessage({
+    type: "capture:ended",
+    tabId
+  }).catch((error) => {
+    console.error("Could not report that tab audio capture ended:", error);
+  });
+}
+
+function measureLevel(graph) {
+  graph.analyser.getFloatTimeDomainData(graph.samples);
+  let energy = 0;
+  for (let index = 0; index < graph.samples.length; index += 1) {
+    energy += graph.samples[index] * graph.samples[index];
+  }
+  return Math.sqrt(energy / graph.samples.length);
+}
+
+async function startCapture(tabId, streamId, initialSettings) {
+  const versionAtStart = settingsVersion;
+  const startingSettings = normalizeSettings(initialSettings || DEFAULTS);
+  await stopCapture();
+  if (settingsVersion === versionAtStart) {
+    settings = startingSettings;
+  }
+
+  let stream;
+  let context;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        mandatory: {
+          chromeMediaSource: "tab",
+          chromeMediaSourceId: streamId
+        }
+      },
+      video: false
+    });
+    context = new AudioContext();
+    const source = context.createMediaStreamSource(stream);
+    const filter = context.createBiquadFilter();
+    const gain = context.createGain();
+    const analyser = context.createAnalyser();
+    const analysisMute = context.createGain();
+    filter.type = "lowshelf";
+    filter.frequency.value = 120;
+    analyser.fftSize = 4096;
+    analyser.smoothingTimeConstant = 0.12;
+    analysisMute.gain.value = 0;
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(context.destination);
+    gain.connect(analyser);
+    analyser.connect(analysisMute);
+    analysisMute.connect(context.destination);
+
+    const capture = {
+      tabId,
+      stream,
+      context,
+      filter,
+      gain,
+      analyser,
+      samples: new Float32Array(analyser.fftSize),
+      spectrum: new Float32Array(analyser.frequencyBinCount),
+      history: [],
+      lastReport: 0
+    };
+    activeCapture = capture;
+    const [audioTrack] = stream.getAudioTracks();
+    if (!audioTrack) {
+      throw new Error("The current tab did not provide an audio track.");
+    }
+    audioTrack.addEventListener("ended", () => {
+      if (activeCapture === capture) {
+        stopCapture(tabId).catch((error) => {
+          console.error("Could not stop ended tab audio capture:", error);
+        });
+      }
+    }, { once: true });
+
+    await context.resume();
+    if (context.state !== "running") {
+      throw new Error("The audio processing context did not start.");
+    }
+    applySettings();
+    reportAnalysis({
+      active: true,
+      capturing: true,
+      audible: false,
+      key: null
+    }, tabId);
+  } catch (error) {
+    activeCapture = undefined;
+    if (stream) {
+      stream.getTracks().forEach((track) => track.stop());
+    }
+    if (context) {
+      await context.close().catch((closeError) => {
+        console.error("Could not close the failed audio processing context:", closeError);
+      });
+    }
+    throw error;
+  }
+}
+
+async function stopCapture(tabId) {
+  const capture = activeCapture;
+  if (!capture || (tabId !== undefined && capture.tabId !== tabId)) {
+    return false;
+  }
+
+  activeCapture = undefined;
+  capture.stream.getTracks().forEach((track) => track.stop());
+  await capture.context.close().catch((error) => {
+    console.error("Could not close the audio processing context:", error);
+  });
+  reportAnalysis({ active: false, capturing: false }, capture.tabId);
+  reportCaptureEnded(capture.tabId);
+  return true;
+}
+
+function analyzeCapture() {
+  if (!activeCapture) {
+    return;
+  }
+
+  const now = Date.now();
+  const level = measureLevel(activeCapture);
+  const audible = level > 0.003;
+  if (audible) {
+    const chroma = globalThis.__asherAudioKeyAnalysis.readChroma(activeCapture);
+    if (chroma) {
+      activeCapture.history.push({ chroma, at: now });
+      while (activeCapture.history.length && now - activeCapture.history[0].at > 30000) {
+        activeCapture.history.shift();
+      }
+    }
+  }
+
+  if (now - activeCapture.lastReport < 400) {
+    return;
+  }
+  activeCapture.lastReport = now;
+  reportAnalysis({
+    active: true,
+    capturing: true,
+    audible,
+    key: audible
+      ? globalThis.__asherAudioKeyAnalysis.estimateKey(activeCapture.history, now)
+      : null
+  }, activeCapture.tabId);
+}
+
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message.target !== "offscreen") {
+    return;
+  }
+
+  if (message.type === "settings:update") {
+    settingsVersion += 1;
+    settings = normalizeSettings({ ...settings, ...message.settings });
+    applySettings();
+    sendResponse({ ok: true });
+    return;
+  }
+
+  if (message.type === "capture:start") {
+    startCapture(message.tabId, message.streamId, message.settings)
+      .then(() => sendResponse({ ok: true }))
+      .catch((error) => {
+        console.error("Could not start tab audio capture:", error);
+        sendResponse({ ok: false, error: error.message });
+      });
+    return true;
+  }
+
+  if (message.type === "capture:stop") {
+    stopCapture(message.tabId)
+      .then((stopped) => sendResponse({ ok: true, stopped }))
+      .catch((error) => {
+        console.error("Could not stop tab audio capture:", error);
+        sendResponse({ ok: false, error: error.message });
+      });
+    return true;
+  }
+});
+
+setInterval(analyzeCapture, 250);
