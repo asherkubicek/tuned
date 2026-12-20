@@ -161,11 +161,13 @@
             const peakWeight = i < 12 ? 0.32 : 0.25;
             raw = (avgWeight * avg + peakWeight * peak) / 255;
           }
-          target = raw > 0.015 ? Math.min(1, Math.max(0, raw + tiltOffset)) ** 1.2 : 0;
+          target = raw > 0.008
+            ? Math.min(1, (Math.max(0, raw + tiltOffset) ** 0.95) * 1.15)
+            : 0;
         }
 
         const prev = smoothed[i];
-        const factor = target >= prev ? 0.40 : 0.15;
+        const factor = target >= prev ? 0.50 : 0.16;
         const next = prev + (target - prev) * factor;
         smoothed[i] = next < 0.004 ? 0 : next;
         if (smoothed[i] > 0) {

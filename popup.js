@@ -71,6 +71,7 @@ const eqPresetBadge = document.querySelector("#eq-preset-badge");
 const eqBandsContainer = document.querySelector("#eq-bands");
 const eqPresetsContainer = document.querySelector("#eq-presets");
 const eqBassNote = document.querySelector("#eq-bass-note");
+const eqActiveBadge = document.querySelector("#eq-active-badge");
 const status = document.querySelector("#status");
 const preservePitch = document.querySelector("#preserve-pitch");
 const resetButton = document.querySelector("#reset");
@@ -115,6 +116,8 @@ let activeTabId;
 let captureActive = false;
 let visualizerPort;
 let visualizerSource;
+let visualizerReconnectTimer;
+let popupClosing = false;
 let pendingStoragePatch = {};
 let storageFlushTimer;
 let storageFlushTask;
@@ -125,7 +128,7 @@ const eqBandSliders = [];
 const eqBandValueLabels = [];
 const eqPresetButtons = new Map();
 
-const WAVEFORM_LERP_FACTOR = 0.28;
+const WAVEFORM_LERP_FACTOR = 0.26;
 const WAVEFORM_SETTLE_EPSILON = 0.002;
 const targetBars = new Array(waveformBars.length).fill(0);
 const displayBars = new Array(waveformBars.length).fill(0);
@@ -136,10 +139,26 @@ const SLIDER_MIDDLE = SLIDER_MAX / 2;
 const SNAP_TOLERANCE = 1;
 const STORAGE_DEBOUNCE_MS = 180;
 
+function toDisplayNumber(key, value) {
+  const numeric = Number(value);
+  if (key === "speed") {
+    return Number((numeric * 100).toFixed(2));
+  }
+  return numeric;
+}
+
+function fromDisplayNumber(key, value) {
+  const numeric = Number(value);
+  if (key === "speed") {
+    return numeric / 100;
+  }
+  return numeric;
+}
+
 function formatNumber(key, value) {
   const numeric = Number(value);
   if (key === "speed") {
-    return String(numeric);
+    return String(toDisplayNumber(key, numeric));
   }
   return numeric.toFixed(valueRanges[key].decimals);
 }
@@ -147,7 +166,7 @@ function formatNumber(key, value) {
 function formatValue(key, value) {
   switch (key) {
     case "speed":
-      return `${formatNumber(key, value)}x`;
+      return `${formatNumber(key, value)}%`;
     case "bass":
       return `${formatNumber(key, value)} dB`;
     case "volume":
@@ -225,6 +244,14 @@ function updateEqBandUi(index, value) {
   }
 }
 
+function updateEqActiveBadge() {
+  if (!eqActiveBadge) {
+    return;
+  }
+  const hasActiveEq = currentSettings.eqBands.some((band) => Math.abs(band) > 0.0001);
+  eqActiveBadge.hidden = !hasActiveEq;
+}
+
 function updateEqPresetUi(presetId) {
   currentSettings.eqPreset = presetId;
   if (eqPresetBadge) {
@@ -233,6 +260,7 @@ function updateEqPresetUi(presetId) {
   for (const [id, button] of eqPresetButtons.entries()) {
     button.setAttribute("aria-pressed", String(id === presetId));
   }
+  updateEqActiveBadge();
 }
 
 function displayEqSettings(bands, presetId) {
@@ -477,7 +505,7 @@ function updateSingleControl(key, value, { updateSlider = true, resizeField = fa
   const normalized = normalizeValue(key, value);
   currentSettings[key] = normalized;
   const field = valueFields[key];
-  const nextText = String(normalized);
+  const nextText = String(toDisplayNumber(key, normalized));
   if (field.value !== nextText) {
     field.value = nextText;
   }
@@ -496,7 +524,7 @@ function updateSingleControl(key, value, { updateSlider = true, resizeField = fa
     sliderRanges[key].max,
     Math.max(sliderRanges[key].min, normalized)
   );
-  control.setAttribute("aria-valuenow", String(accessibleValue));
+  control.setAttribute("aria-valuenow", String(toDisplayNumber(key, accessibleValue)));
   control.setAttribute("aria-valuetext", formatValue(key, normalized));
   if (key === "bass") {
     updateEqBassNote();
@@ -574,7 +602,31 @@ function applyUiScale(value) {
   scaleIncreaseButton.disabled = uiScale >= MAX_UI_SCALE;
 }
 
+function hasNonDefaultAudioSettings() {
+  if (Math.abs(currentSettings.speed - DEFAULTS.speed) > 0.0001) {
+    return true;
+  }
+  if (currentSettings.preservePitch !== DEFAULTS.preservePitch) {
+    return true;
+  }
+  if (Math.abs(currentSettings.bass - DEFAULTS.bass) > 0.0001) {
+    return true;
+  }
+  if (Math.abs(currentSettings.volume - DEFAULTS.volume) > 0.0001) {
+    return true;
+  }
+  return currentSettings.eqBands.some((band) => Math.abs(band) > 0.0001);
+}
+
+function syncActionIcon() {
+  chrome.runtime.sendMessage({
+    type: "icon:update",
+    active: hasNonDefaultAudioSettings()
+  }).catch(() => {});
+}
+
 function sendLiveSettings(patch) {
+  syncActionIcon();
   const hasPlayback = "speed" in patch || "preservePitch" in patch;
   const hasAudio = "bass" in patch || "volume" in patch || "eqBands" in patch;
 
@@ -655,6 +707,7 @@ function saveSettings(patch, message = "Settings saved", { immediate = false } =
 }
 
 window.addEventListener("pagehide", () => {
+  popupClosing = true;
   flushStoragePatch();
   disconnectVisualizer();
 });
@@ -716,7 +769,7 @@ function handleNumberInput(key) {
     return;
   }
 
-  const value = normalizeValue(key, field.valueAsNumber);
+  const value = normalizeValue(key, fromDisplayNumber(key, field.valueAsNumber));
   if (value === currentSettings[key]) {
     return;
   }
@@ -728,7 +781,7 @@ function handleNumberInput(key) {
     sliderRanges[key].max,
     Math.max(sliderRanges[key].min, value)
   );
-  control.setAttribute("aria-valuenow", String(accessibleValue));
+  control.setAttribute("aria-valuenow", String(toDisplayNumber(key, accessibleValue)));
   control.setAttribute("aria-valuetext", formatValue(key, value));
   if (key === "bass") {
     updateEqBassNote();
@@ -739,15 +792,15 @@ function handleNumberInput(key) {
 function commitNumber(key) {
   const field = valueFields[key];
   if (!Number.isFinite(field.valueAsNumber)) {
-    field.value = String(currentSettings[key]);
+    field.value = String(toDisplayNumber(key, currentSettings[key]));
     resizeValueField(field);
     return;
   }
 
-  const entered = field.valueAsNumber;
+  const entered = fromDisplayNumber(key, field.valueAsNumber);
   const value = normalizeValue(key, entered);
   if (value === currentSettings[key]) {
-    field.value = String(value);
+    field.value = String(toDisplayNumber(key, value));
     resizeValueField(field);
     flushStoragePatch();
     return;
@@ -978,7 +1031,7 @@ function stopWaveformAnimation() {
 
 function stepLiveWaveform() {
   waveformRafId = undefined;
-  if (!waveform || reducedMotionQuery.matches || waveform.dataset.live !== "true") {
+  if (!waveform || waveform.dataset.live !== "true") {
     return;
   }
   let maxDelta = 0;
@@ -1013,35 +1066,69 @@ function clearLiveWaveform() {
 }
 
 function renderLiveWaveform(bars) {
-  if (!waveform || reducedMotionQuery.matches || !Array.isArray(bars)) {
+  if (!waveform || !Array.isArray(bars)) {
     return;
   }
   waveform.dataset.live = "true";
   for (let i = 0; i < waveformBars.length; i += 1) {
-    targetBars[i] = i < bars.length
+    const level = i < bars.length
       ? Math.min(1, Math.max(0, Number(bars[i]) || 0))
       : 0;
+    targetBars[i] = level;
+    if (reducedMotionQuery.matches) {
+      displayBars[i] = level;
+      const scale = 0.06 + level * 0.94;
+      waveformBars[i].style.transform = `scaleY(${scale.toFixed(3)})`;
+    }
+  }
+  if (reducedMotionQuery.matches) {
+    stopWaveformAnimation();
+    return;
   }
   if (waveformRafId === undefined) {
     waveformRafId = requestAnimationFrame(stepLiveWaveform);
   }
 }
 
-function disconnectVisualizer() {
-  if (visualizerPort) {
-    try {
-      visualizerPort.disconnect();
-    } catch {}
-    visualizerPort = undefined;
+function clearVisualizerReconnect() {
+  if (visualizerReconnectTimer !== undefined) {
+    clearTimeout(visualizerReconnectTimer);
+    visualizerReconnectTimer = undefined;
   }
-  visualizerSource = undefined;
+}
+
+function scheduleVisualizerReconnect() {
+  if (popupClosing || activeTabId === undefined || visualizerReconnectTimer !== undefined) {
+    return;
+  }
+  visualizerReconnectTimer = setTimeout(() => {
+    visualizerReconnectTimer = undefined;
+    if (!popupClosing && activeTabId !== undefined && !visualizerPort) {
+      connectVisualizer(captureActive ? "offscreen" : "content");
+    }
+  }, 400);
+}
+
+function disconnectVisualizer() {
+  clearVisualizerReconnect();
+  if (visualizerPort) {
+    const port = visualizerPort;
+    visualizerPort = undefined;
+    visualizerSource = undefined;
+    try {
+      port.disconnect();
+    } catch {}
+  } else {
+    visualizerSource = undefined;
+  }
   clearLiveWaveform();
 }
 
 function connectVisualizer(source) {
-  if (activeTabId === undefined || reducedMotionQuery.matches) {
+  if (popupClosing || activeTabId === undefined) {
     return;
   }
+  clearVisualizerReconnect();
   if (visualizerPort && visualizerSource === source) {
     return;
   }
@@ -1052,6 +1139,7 @@ function connectVisualizer(source) {
       ? chrome.runtime.connect({ name: "visualizer" })
       : chrome.tabs.connect(activeTabId, { name: "visualizer" });
   } catch {
+    scheduleVisualizerReconnect();
     return;
   }
   visualizerPort = port;
@@ -1071,6 +1159,7 @@ function connectVisualizer(source) {
       visualizerPort = undefined;
       visualizerSource = undefined;
       clearLiveWaveform();
+      scheduleVisualizerReconnect();
     }
   });
   if (source === "offscreen") {
@@ -1078,15 +1167,10 @@ function connectVisualizer(source) {
       port.postMessage({ type: "visualizer:subscribe", tabId: activeTabId });
     } catch {
       disconnectVisualizer();
+      scheduleVisualizerReconnect();
     }
   }
 }
-
-reducedMotionQuery.addEventListener("change", () => {
-  if (reducedMotionQuery.matches) {
-    clearLiveWaveform();
-  }
-});
 
 function setWaveformState(state) {
   if (waveform) {
@@ -1106,7 +1190,7 @@ function showAnalysis(analysis) {
   }
   if (!analysis || !analysis.active) {
     setWaveformState(captureActive ? "listening" : "idle");
-    detectedKey.textContent = captureActive ? "Listening…" : "No key detected";
+    detectedKey.textContent = captureActive ? "Listening…" : "Off";
     return;
   }
   setWaveformState("active");
@@ -1237,33 +1321,35 @@ async function loadAnalysis() {
     } catch (error) {
       console.warn("Could not activate page-side speed controls on this tab:", error);
     }
+    let alreadyCapturing = false;
     try {
-      await startTabCapture();
+      const captures = await chrome.tabCapture.getCapturedTabs();
+      alreadyCapturing = captures.some((capture) =>
+        capture.tabId === activeTabId && capture.status === "active"
+      );
     } catch (error) {
-      console.error("Could not capture audio from the active tab:", error);
-      captureActive = false;
-      updateCaptureButton("Retry listening");
-      showCaptureError(error);
-      connectVisualizer("content");
+      console.warn("Could not check active tab capture status:", error);
+    }
+    if (alreadyCapturing) {
+      captureActive = true;
+      updateCaptureButton();
+      connectVisualizer("offscreen");
       const analysis = await chrome.runtime.sendMessage({
         type: "analysis:get",
         tabId: activeTabId
       });
-      if (analysis && analysis.active) {
-        showAnalysis(analysis);
-      }
-      return;
+      showAnalysis(analysis || {
+        active: true,
+        capturing: true,
+        audible: false,
+        key: null
+      });
+    } else {
+      captureActive = false;
+      updateCaptureButton();
+      connectVisualizer("content");
+      showAnalysis(null);
     }
-    const analysis = await chrome.runtime.sendMessage({
-      type: "analysis:get",
-      tabId: activeTabId
-    });
-    showAnalysis(analysis || {
-      active: true,
-      capturing: true,
-      audible: false,
-      key: null
-    });
   } catch (error) {
     console.error("Could not load audio analysis:", error);
     showAnalysis(null);
@@ -1273,6 +1359,7 @@ async function loadAnalysis() {
 chrome.runtime.onMessage.addListener((message) => {
   if (message.type === "analysis:update" && message.tabId === activeTabId) {
     if (message.analysis && message.analysis.capturing) {
+      connectVisualizer("offscreen");
       showAnalysis(message.analysis);
     } else {
       captureActive = false;

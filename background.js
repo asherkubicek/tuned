@@ -6,8 +6,105 @@ const DEFAULT_AUDIO_SETTINGS = {
   volume: 100,
   eqBands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 };
+const DEFAULT_ICON_SETTINGS = {
+  speed: 1,
+  preservePitch: false,
+  ...DEFAULT_AUDIO_SETTINGS
+};
+const BASE_ICON_PATHS = {
+  16: "icons/note-16.png",
+  32: "icons/note-32.png"
+};
+let cachedDottedIcons;
+let lastIconActive;
 let audioSettingsUpdatePending = false;
 let audioSettingsUpdateTask;
+
+function hasNonDefaultAudioSettings(settings) {
+  if (Math.abs((Number(settings.speed) || 1) - 1) > 0.0001) {
+    return true;
+  }
+  if (Boolean(settings.preservePitch)) {
+    return true;
+  }
+  if (Math.abs(Number(settings.bass) || 0) > 0.0001) {
+    return true;
+  }
+  const volume = settings.volume === undefined ? 100 : Number(settings.volume);
+  if (!Number.isFinite(volume) || Math.abs(volume - 100) > 0.0001) {
+    return true;
+  }
+  if (Array.isArray(settings.eqBands)) {
+    if (settings.eqBands.some((band) => Math.abs(Number(band) || 0) > 0.0001)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function buildDottedIconData(size) {
+  const response = await fetch(chrome.runtime.getURL(BASE_ICON_PATHS[size]));
+  const blob = await response.blob();
+  const bitmap = await createImageBitmap(blob);
+  const canvas = new OffscreenCanvas(size, size);
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, size, size);
+  ctx.drawImage(bitmap, 0, 0, size, size);
+  bitmap.close();
+
+  const radius = size === 16 ? 2.5 : 5;
+  const cx = size - radius - (size === 16 ? 0.5 : 1);
+  const cy = radius + (size === 16 ? 0.5 : 1);
+  const gap = size === 16 ? 1 : 2;
+
+  ctx.save();
+  ctx.globalCompositeOperation = "destination-out";
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius + gap, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.fillStyle = "#ef4444";
+  ctx.fill();
+
+  return ctx.getImageData(0, 0, size, size);
+}
+
+async function setActionIconActive(active) {
+  const nextActive = Boolean(active);
+  if (nextActive === lastIconActive) {
+    return;
+  }
+  lastIconActive = nextActive;
+  try {
+    if (!nextActive) {
+      await chrome.action.setIcon({ path: BASE_ICON_PATHS });
+      return;
+    }
+    if (!cachedDottedIcons) {
+      const [icon16, icon32] = await Promise.all([
+        buildDottedIconData(16),
+        buildDottedIconData(32)
+      ]);
+      cachedDottedIcons = { 16: icon16, 32: icon32 };
+    }
+    await chrome.action.setIcon({ imageData: cachedDottedIcons });
+  } catch (error) {
+    lastIconActive = undefined;
+    console.error("Could not update extension icon indicator:", error);
+  }
+}
+
+async function syncActionIconFromStorage() {
+  try {
+    const stored = await chrome.storage.local.get(DEFAULT_ICON_SETTINGS);
+    await setActionIconActive(hasNonDefaultAudioSettings(stored));
+  } catch (error) {
+    console.error("Could not read settings for extension icon:", error);
+  }
+}
 
 function queueAudioSettingsUpdate() {
   audioSettingsUpdatePending = true;
@@ -148,6 +245,11 @@ function setContentCaptureMode(tabId, active) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.type === "icon:update" && sender.url === chrome.runtime.getURL("popup.html")) {
+    setActionIconActive(message.active);
+    return;
+  }
+
   if (message.type === "analysis:get") {
     sendResponse(getAnalysis(message.tabId));
     return;
@@ -265,11 +367,30 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== "local") {
     return;
   }
+  if (
+    changes.speed
+    || changes.preservePitch
+    || changes.bass
+    || changes.volume
+    || changes.eqBands
+  ) {
+    syncActionIconFromStorage();
+  }
   if (!changes.bass && !changes.volume && !changes.eqBands) {
     return;
   }
   queueAudioSettingsUpdate();
 });
+
+chrome.runtime.onInstalled.addListener(() => {
+  syncActionIconFromStorage();
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  syncActionIconFromStorage();
+});
+
+syncActionIconFromStorage();
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.status === "loading") {

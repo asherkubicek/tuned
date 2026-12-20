@@ -290,9 +290,9 @@ function attachMedia(media) {
     analyser.fftSize = 4096;
     analyser.smoothingTimeConstant = 0.12;
     visAnalyser.fftSize = 4096;
-    visAnalyser.smoothingTimeConstant = 0.66;
-    visAnalyser.minDecibels = -85;
-    visAnalyser.maxDecibels = -18;
+    visAnalyser.smoothingTimeConstant = 0.62;
+    visAnalyser.minDecibels = -92;
+    visAnalyser.maxDecibels = -24;
     analysisMute.gain.value = 0;
     source.connect(filter);
     let previousNode = filter;

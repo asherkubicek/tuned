@@ -86,16 +86,48 @@ async function startCapture(tabId, streamId, initialSettings) {
   let stream;
   let context;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        mandatory: {
-          chromeMediaSource: "tab",
-          chromeMediaSourceId: streamId
-        }
-      },
-      video: false
-    });
-    context = new AudioContext();
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          mandatory: {
+            chromeMediaSource: "tab",
+            chromeMediaSourceId: streamId
+          },
+          optional: [
+            { echoCancellation: false },
+            { autoGainControl: false },
+            { noiseSuppression: false }
+          ]
+        },
+        video: false
+      });
+    } catch (constraintError) {
+      if (
+        constraintError
+        && (constraintError.name === "OverconstrainedError" || constraintError.name === "TypeError")
+      ) {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            mandatory: {
+              chromeMediaSource: "tab",
+              chromeMediaSourceId: streamId
+            }
+          },
+          video: false
+        });
+      } else {
+        throw constraintError;
+      }
+    }
+    const [initialTrack] = stream.getAudioTracks();
+    if (initialTrack && typeof initialTrack.applyConstraints === "function") {
+      initialTrack.applyConstraints({
+        echoCancellation: false,
+        autoGainControl: false,
+        noiseSuppression: false
+      }).catch(() => {});
+    }
+    context = new AudioContext({ latencyHint: "playback" });
     const source = context.createMediaStreamSource(stream);
     const filter = context.createBiquadFilter();
     const eqFilters = EQ_FREQUENCIES.map((frequency, index) => {
@@ -117,12 +149,23 @@ async function startCapture(tabId, streamId, initialSettings) {
     const analysisMute = context.createGain();
     filter.type = "lowshelf";
     filter.frequency.value = 120;
+    if (context.destination.maxChannelCount >= 2) {
+      source.channelInterpretation = "speakers";
+      filter.channelCount = 2;
+      filter.channelInterpretation = "speakers";
+      for (const bandFilter of eqFilters) {
+        bandFilter.channelCount = 2;
+        bandFilter.channelInterpretation = "speakers";
+      }
+      gain.channelCount = 2;
+      gain.channelInterpretation = "speakers";
+    }
     analyser.fftSize = 4096;
     analyser.smoothingTimeConstant = 0.12;
     visAnalyser.fftSize = 4096;
-    visAnalyser.smoothingTimeConstant = 0.66;
-    visAnalyser.minDecibels = -85;
-    visAnalyser.maxDecibels = -18;
+    visAnalyser.smoothingTimeConstant = 0.62;
+    visAnalyser.minDecibels = -92;
+    visAnalyser.maxDecibels = -24;
     analysisMute.gain.value = 0;
     source.connect(filter);
     let previousNode = filter;

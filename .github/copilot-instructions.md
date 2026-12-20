@@ -11,8 +11,10 @@ analyzes audio playback in the active tab. Requires Chrome 116+ for offscreen
   `chrome.tabCapture.getMediaStreamId`, aggregates key-analysis updates from
   content scripts and offscreen capture (using synthetic `frameId = -1` for
   offscreen, expiring entries after 1500 ms), coalesces `bass`/`volume`/
-  `eqBands` storage updates to offscreen, and notifies tab frames via
-  `globalThis.__asherAudioSetTabCaptureActive`.
+  `eqBands` storage updates to offscreen, notifies tab frames via
+  `globalThis.__asherAudioSetTabCaptureActive`, and composites a small red dot
+  onto the toolbar icon via `OffscreenCanvas` whenever any audio setting
+  differs from defaults (clearing it when all audio defaults are restored).
 - `offscreen.html` / `offscreen.js` consume the captured tab stream through
   `lowshelf` (120 Hz) → 10-band graphic EQ (`31.25 Hz` lowshelf, 8 peaking
   `Q = 1.4`, `16 kHz` highshelf, `[-12, 12]` dB) → `GainNode` → speakers, plus
@@ -64,13 +66,15 @@ analyzes audio playback in the active tab. Requires Chrome 116+ for offscreen
   Reset to Flat, 10 vertical sliders (`31 Hz`–`16 kHz`, `−12` to `+12 dB`,
   bipolar fill, double-click reset), and 10 presets (**Flat** first, V-Shape,
   Bass Boost, Vocal, Rock, Hip-Hop, Pop, Electronic, Jazz, Classical).
-- **Speed slider:** 0.25x–2.5x, default 1x; editable value supports 0.0625x–16x.
+- **Speed slider:** 25%–250%, default 100% (stored internally as multiplier
+  `0.0625`–`16`, default `1`); editable value supports 6.25%–1600%.
 - **Preserve pitch:** checkbox, off by default; controls `media.preservesPitch`
   on media elements only.
-- **Bass slider:** −15 to +15 dB, default 0 dB (120 Hz low-shelf); editable
-  value supports −40 to +40 dB and applies while typing.
 - **Volume slider:** 0%–300%, default 100%; editable value supports 0%–1000%
   and applies while typing.
+- **Bass slider:** −15 to +15 dB, default 0 dB (120 Hz low-shelf); editable
+  value supports −40 to +40 dB and applies while typing. When non-zero, a
+  notice banner (`#eq-bass-note`) appears on the EQ screen.
 - **Sliders & footer:** Sliders snap to defaults when dragged across the center
   and reset on double-click; **Reset** restores all audio defaults including
   EQ. The bottom-left gear icon toggles a single unified settings popover

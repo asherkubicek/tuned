@@ -8,10 +8,10 @@ Chromium browsers like Brave).
 
 | Control | Slider range | Typed range | Default |
 | --- | --- | --- | --- |
-| **Speed** | 0.25x to 2.5x | 0.0625x to 16x | 1x |
+| **Speed** | 25% to 250% | 6.25% to 1600% | 100% |
 | **Preserve pitch** | On / Off | — | Off |
-| **Bass** | −15 to +15 dB | −40 to +40 dB | 0 dB |
 | **Volume** | 0% to 300% | 0% to 1000% | 100% |
+| **Bass** | −15 to +15 dB | −40 to +40 dB | 0 dB |
 
 - **Easy sliders:** Every slider snaps to its default in the middle. You can
   also scroll, use the arrow keys, double-click a slider to reset it, or click
@@ -24,8 +24,13 @@ Chromium browsers like Brave).
   (default), **V-Shape**, **Bass Boost**, **Vocal**, and six music genres
   (Rock, Hip-Hop, Pop, Electronic, Jazz, and Classical). Double-click any EQ
   slider to reset that band to `0 dB`, or click **Back** to return.
-- **Key finder:** Next to the spectrum viewer, you'll see the detected musical
-  key and the **Listen to tab** / **Stop listening** button.
+- **Key finder (off by default):** Next to the spectrum viewer, click
+  **Listen to tab** to start key detection and whole-tab audio capture. It
+  stays off until you turn it on (so there's no tab-sharing notice when you
+  just open the popup).
+- **Active indicator dot:** A small red dot appears on the toolbar icon
+  whenever any audio setting (speed, preserve pitch, volume, bass, or EQ) is
+  changed from its default, and disappears when everything is reset.
 - **Simple settings menu:** Click the **gear icon** in the bottom-left corner
   to pick your accent color (8 choices), resize the popup (75%–150%), or switch
   between **Dark** and **Light** mode — all in one clean menu. Your look

@@ -255,7 +255,10 @@ test("visualizer sampler outputs 20 left-to-right EQ bars and rejects DC", () =>
   const lowSampler = createVisualizerSampler(analyser, 48000);
   activeBin = 4;
   activeValue = 240;
-  const lowFrame = lowSampler.sample(true);
+  let lowFrame;
+  for (let i = 0; i < 4; i += 1) {
+    lowFrame = lowSampler.sample(true);
+  }
   assertInRange(lowFrame.bars);
   assert.equal(lowFrame.hasEnergy, true);
   assert.ok(
@@ -268,7 +271,10 @@ test("visualizer sampler outputs 20 left-to-right EQ bars and rejects DC", () =>
   const highSampler = createVisualizerSampler(analyser, 48000);
   activeBin = 1024;
   activeValue = 240;
-  const highFrame = highSampler.sample(true);
+  let highFrame;
+  for (let i = 0; i < 4; i += 1) {
+    highFrame = highSampler.sample(true);
+  }
   assertInRange(highFrame.bars);
   assert.equal(highFrame.hasEnergy, true);
   assert.ok(
