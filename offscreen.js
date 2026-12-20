@@ -1,15 +1,28 @@
+const EQ_FREQUENCIES = [31.25, 62.5, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 const DEFAULTS = {
   speed: 1,
   preservePitch: false,
   bass: 0,
-  volume: 100
+  volume: 100,
+  eqBands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 };
 
-let settings = { ...DEFAULTS };
+let settings = { ...DEFAULTS, eqBands: [...DEFAULTS.eqBands] };
 let activeCapture;
 let settingsVersion = 0;
 const visualizerPorts = new Map();
 let visualizerTimer;
+
+function normalizeEqBands(value, fallback = DEFAULTS.eqBands) {
+  if (!Array.isArray(value) || value.length !== EQ_FREQUENCIES.length) {
+    return [...fallback];
+  }
+  return value.map((band) => {
+    const numeric = Number(band);
+    const clamped = Math.min(12, Math.max(-12, Number.isFinite(numeric) ? numeric : 0));
+    return Math.round(clamped * 100) / 100;
+  });
+}
 
 function normalizeSettings(storedSettings) {
   return {
@@ -17,7 +30,8 @@ function normalizeSettings(storedSettings) {
     ...storedSettings,
     speed: Math.min(16, Math.max(0.0625, Number(storedSettings.speed) || 1)),
     bass: Math.min(40, Math.max(-40, Number(storedSettings.bass) || 0)),
-    volume: Math.min(1000, Math.max(0, Number(storedSettings.volume) || 0))
+    volume: Math.min(1000, Math.max(0, Number(storedSettings.volume) || 0)),
+    eqBands: normalizeEqBands(storedSettings.eqBands, DEFAULTS.eqBands)
   };
 }
 
@@ -25,8 +39,11 @@ function applySettings() {
   if (!activeCapture) {
     return;
   }
-  const { context, filter, gain } = activeCapture;
+  const { context, filter, eqFilters, gain } = activeCapture;
   filter.gain.setTargetAtTime(settings.bass, context.currentTime, 0.015);
+  for (let index = 0; index < eqFilters.length; index += 1) {
+    eqFilters[index].gain.setTargetAtTime(settings.eqBands[index], context.currentTime, 0.015);
+  }
   gain.gain.setTargetAtTime(settings.volume / 100, context.currentTime, 0.015);
 }
 
@@ -81,6 +98,19 @@ async function startCapture(tabId, streamId, initialSettings) {
     context = new AudioContext();
     const source = context.createMediaStreamSource(stream);
     const filter = context.createBiquadFilter();
+    const eqFilters = EQ_FREQUENCIES.map((frequency, index) => {
+      const bandFilter = context.createBiquadFilter();
+      if (index === 0) {
+        bandFilter.type = "lowshelf";
+      } else if (index === EQ_FREQUENCIES.length - 1) {
+        bandFilter.type = "highshelf";
+      } else {
+        bandFilter.type = "peaking";
+        bandFilter.Q.value = 1.4;
+      }
+      bandFilter.frequency.value = frequency;
+      return bandFilter;
+    });
     const gain = context.createGain();
     const analyser = context.createAnalyser();
     const visAnalyser = context.createAnalyser();
@@ -89,13 +119,18 @@ async function startCapture(tabId, streamId, initialSettings) {
     filter.frequency.value = 120;
     analyser.fftSize = 4096;
     analyser.smoothingTimeConstant = 0.12;
-    visAnalyser.fftSize = 2048;
-    visAnalyser.smoothingTimeConstant = 0.62;
+    visAnalyser.fftSize = 4096;
+    visAnalyser.smoothingTimeConstant = 0.66;
     visAnalyser.minDecibels = -85;
     visAnalyser.maxDecibels = -18;
     analysisMute.gain.value = 0;
     source.connect(filter);
-    filter.connect(gain);
+    let previousNode = filter;
+    for (const bandFilter of eqFilters) {
+      previousNode.connect(bandFilter);
+      previousNode = bandFilter;
+    }
+    previousNode.connect(gain);
     gain.connect(context.destination);
     gain.connect(analyser);
     gain.connect(visAnalyser);
@@ -108,6 +143,7 @@ async function startCapture(tabId, streamId, initialSettings) {
       stream,
       context,
       filter,
+      eqFilters,
       gain,
       analyser,
       visAnalyser,

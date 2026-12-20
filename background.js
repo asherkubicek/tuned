@@ -1,7 +1,11 @@
 const analysesByTab = new Map();
 const OFFSCREEN_URL = chrome.runtime.getURL("offscreen.html");
 let creatingOffscreenDocument;
-const DEFAULT_AUDIO_SETTINGS = { bass: 0, volume: 100 };
+const DEFAULT_AUDIO_SETTINGS = {
+  bass: 0,
+  volume: 100,
+  eqBands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+};
 let audioSettingsUpdatePending = false;
 let audioSettingsUpdateTask;
 
@@ -261,7 +265,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== "local") {
     return;
   }
-  if (!changes.bass && !changes.volume) {
+  if (!changes.bass && !changes.volume && !changes.eqBands) {
     return;
   }
   queueAudioSettingsUpdate();

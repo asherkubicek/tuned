@@ -5,11 +5,13 @@ if (globalThis[initializedFlag]) {
 }
 globalThis[initializedFlag] = true;
 
+const EQ_FREQUENCIES = [31.25, 62.5, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 const DEFAULTS = {
   speed: 1,
   preservePitch: false,
   bass: 0,
-  volume: 100
+  volume: 100,
+  eqBands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 };
 
 const graphs = new WeakMap();
@@ -26,7 +28,7 @@ const visualizerPorts = new Set();
 let visualizerTimer;
 let tabCaptureActive = false;
 let pageSpeedBridgeActive = false;
-let settings = { ...DEFAULTS };
+let settings = { ...DEFAULTS, eqBands: [...DEFAULTS.eqBands] };
 let settingsLoaded = false;
 let lastAnalysisReport = 0;
 let hasReportedActive = false;
@@ -41,6 +43,29 @@ function clampBass(value) {
 
 function clampVolume(value) {
   return Math.min(1000, Math.max(0, Number(value) || 0));
+}
+
+function normalizeEqBands(value, fallback = DEFAULTS.eqBands) {
+  if (!Array.isArray(value) || value.length !== EQ_FREQUENCIES.length) {
+    return [...fallback];
+  }
+  return value.map((band) => {
+    const numeric = Number(band);
+    const clamped = Math.min(12, Math.max(-12, Number.isFinite(numeric) ? numeric : 0));
+    return Math.round(clamped * 100) / 100;
+  });
+}
+
+function eqBandsEqual(left, right) {
+  if (left.length !== right.length) {
+    return false;
+  }
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function registerMediaRef(media) {
@@ -130,6 +155,13 @@ function applyGraphSettings(graph) {
     graph.context.currentTime,
     0.015
   );
+  for (let index = 0; index < graph.eqFilters.length; index += 1) {
+    graph.eqFilters[index].gain.setTargetAtTime(
+      tabCaptureActive ? 0 : settings.eqBands[index],
+      graph.context.currentTime,
+      0.015
+    );
+  }
   graph.gain.gain.setTargetAtTime(
     tabCaptureActive ? 1 : settings.volume / 100,
     graph.context.currentTime,
@@ -236,6 +268,19 @@ function attachMedia(media) {
     context = new AudioContext();
     const source = context.createMediaElementSource(media);
     const filter = context.createBiquadFilter();
+    const eqFilters = EQ_FREQUENCIES.map((frequency, index) => {
+      const bandFilter = context.createBiquadFilter();
+      if (index === 0) {
+        bandFilter.type = "lowshelf";
+      } else if (index === EQ_FREQUENCIES.length - 1) {
+        bandFilter.type = "highshelf";
+      } else {
+        bandFilter.type = "peaking";
+        bandFilter.Q.value = 1.4;
+      }
+      bandFilter.frequency.value = frequency;
+      return bandFilter;
+    });
     const gain = context.createGain();
     const analyser = context.createAnalyser();
     const visAnalyser = context.createAnalyser();
@@ -244,16 +289,21 @@ function attachMedia(media) {
     filter.frequency.value = 120;
     analyser.fftSize = 4096;
     analyser.smoothingTimeConstant = 0.12;
-    visAnalyser.fftSize = 2048;
-    visAnalyser.smoothingTimeConstant = 0.62;
+    visAnalyser.fftSize = 4096;
+    visAnalyser.smoothingTimeConstant = 0.66;
     visAnalyser.minDecibels = -85;
     visAnalyser.maxDecibels = -18;
     analysisMute.gain.value = 0;
     source.connect(filter);
-    filter.connect(gain);
+    let previousNode = filter;
+    for (const bandFilter of eqFilters) {
+      previousNode.connect(bandFilter);
+      previousNode = bandFilter;
+    }
+    previousNode.connect(gain);
     gain.connect(context.destination);
-    filter.connect(analyser);
-    filter.connect(visAnalyser);
+    previousNode.connect(analyser);
+    previousNode.connect(visAnalyser);
     analyser.connect(analysisMute);
     visAnalyser.connect(analysisMute);
     analysisMute.connect(context.destination);
@@ -261,6 +311,7 @@ function attachMedia(media) {
     const graph = {
       context,
       filter,
+      eqFilters,
       gain,
       analyser,
       visAnalyser,
@@ -434,6 +485,16 @@ function applySettingsUpdate(partial, fromStorage = false) {
       dirtySettings.add("volume");
     }
   }
+  if ("eqBands" in partial && (!fromStorage || !dirtySettings.has("eqBands"))) {
+    const nextEqBands = normalizeEqBands(partial.eqBands, DEFAULTS.eqBands);
+    if (!eqBandsEqual(nextEqBands, settings.eqBands)) {
+      settings.eqBands = nextEqBands;
+      audioChanged = true;
+    }
+    if (!fromStorage) {
+      dirtySettings.add("eqBands");
+    }
+  }
 
   if (fromStorage) {
     for (const key of Object.keys(partial)) {
@@ -548,6 +609,9 @@ chrome.storage.local.get(DEFAULTS).then((storedSettings) => {
   }
   if (!dirtySettings.has("volume")) {
     settings.volume = clampVolume(storedSettings.volume);
+  }
+  if (!dirtySettings.has("eqBands")) {
+    settings.eqBands = normalizeEqBands(storedSettings.eqBands, DEFAULTS.eqBands);
   }
   settingsLoaded = true;
   publishPageSpeedSettings();

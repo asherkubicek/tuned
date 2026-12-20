@@ -202,29 +202,78 @@ test("accepts same-window messages in opaque origin fallback frames", () => {
   assert.equal(media.preservesPitch, true);
 });
 
-test("visualizer sampler outputs 21 symmetric normalized bars", () => {
+test("visualizer sampler outputs 20 left-to-right EQ bars and rejects DC", () => {
   const keyScript = readFileSync(join(__dirname, "..", "key-analysis.js"), "utf8");
   const ctx = { globalThis: null };
   ctx.globalThis = ctx;
   vm.runInNewContext(keyScript, ctx);
   const { createVisualizerSampler, VISUALIZER_BAR_COUNT } = ctx.__asherAudioKeyAnalysis;
 
-  const fftSize = 2048;
+  assert.equal(VISUALIZER_BAR_COUNT, 20);
+
+  const fftSize = 4096;
   const binCount = fftSize / 2;
+  let activeBin = -1;
+  let activeValue = 0;
   const analyser = {
     fftSize,
     frequencyBinCount: binCount,
+    minDecibels: -85,
+    maxDecibels: -18,
     getByteFrequencyData(target) {
       target.fill(0);
-      target[3] = 240; // ~70 Hz bass energy
+      if (activeBin >= 0) {
+        target[activeBin] = activeValue;
+      }
     }
   };
 
-  const sampler = createVisualizerSampler(analyser, 48000);
-  const frame = sampler.sample(true);
-  assert.equal(frame.bars.length, VISUALIZER_BAR_COUNT);
-  assert.equal(frame.hasEnergy, true);
-  assert.ok(frame.bars[10] > 0.2, "center bass bar should react");
-  assert.equal(frame.bars[0], frame.bars[20]);
-  assert.equal(frame.bars[5], frame.bars[15]);
+  const sumRange = (bars, start, end) => {
+    let total = 0;
+    for (let i = start; i <= end; i += 1) {
+      total += bars[i];
+    }
+    return total;
+  };
+  const assertInRange = (bars) => {
+    assert.equal(bars.length, VISUALIZER_BAR_COUNT);
+    for (const value of bars) {
+      assert.ok(Number.isFinite(value) && value >= 0 && value <= 1, `bar out of range: ${value}`);
+    }
+  };
+
+  // DC offset (bin 0 only) must produce zero energy across all bands.
+  const dcSampler = createVisualizerSampler(analyser, 48000);
+  activeBin = 0;
+  activeValue = 255;
+  const dcFrame = dcSampler.sample(true);
+  assertInRange(dcFrame.bars);
+  assert.equal(dcFrame.hasEnergy, false);
+  assert.ok(dcFrame.bars.every((value) => value === 0));
+
+  // Low-frequency bin (bin 4 ≈ 47 Hz at 48 kHz / 4096) drives left bands >> right bands.
+  const lowSampler = createVisualizerSampler(analyser, 48000);
+  activeBin = 4;
+  activeValue = 240;
+  const lowFrame = lowSampler.sample(true);
+  assertInRange(lowFrame.bars);
+  assert.equal(lowFrame.hasEnergy, true);
+  assert.ok(
+    sumRange(lowFrame.bars, 0, 3) > sumRange(lowFrame.bars, 16, 19) + 0.1,
+    `expected left bands to dominate for low freq, got ${JSON.stringify(lowFrame.bars)}`
+  );
+  assert.equal(sumRange(lowFrame.bars, 16, 19), 0);
+
+  // High-frequency bin (bin 1024 ≈ 12 kHz at 48 kHz / 4096) drives right bands >> left bands.
+  const highSampler = createVisualizerSampler(analyser, 48000);
+  activeBin = 1024;
+  activeValue = 240;
+  const highFrame = highSampler.sample(true);
+  assertInRange(highFrame.bars);
+  assert.equal(highFrame.hasEnergy, true);
+  assert.ok(
+    sumRange(highFrame.bars, 16, 19) > sumRange(highFrame.bars, 0, 3) + 0.1,
+    `expected right bands to dominate for high freq, got ${JSON.stringify(highFrame.bars)}`
+  );
+  assert.equal(sumRange(highFrame.bars, 0, 3), 0);
 });

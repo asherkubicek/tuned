@@ -1,3 +1,36 @@
+const EQ_BAND_LABELS = ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"];
+const EQ_BAND_ARIA_LABELS = [
+  "31 Hz",
+  "62 Hz",
+  "125 Hz",
+  "250 Hz",
+  "500 Hz",
+  "1 kHz",
+  "2 kHz",
+  "4 kHz",
+  "8 kHz",
+  "16 kHz"
+];
+const EQ_MIN_DB = -12;
+const EQ_MAX_DB = 12;
+const EQ_STEP_DB = 0.5;
+const EQ_BAND_COUNT = EQ_BAND_LABELS.length;
+const DEFAULT_EQ_BANDS = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+const DEFAULT_EQ_PRESET = "flat";
+
+const EQ_PRESETS = [
+  { id: "flat", name: "Flat", bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+  { id: "v-shape", name: "V-Shape", bands: [5, 4, 2, -1, -3, -2, 1, 3, 4, 5] },
+  { id: "bass-boost", name: "Bass Boost", bands: [6, 5, 4, 2, 0, 0, 0, 0, 0, 0] },
+  { id: "vocal", name: "Vocal", bands: [-2, -2, -1, 1, 3, 4, 3, 1, 0, -1] },
+  { id: "rock", name: "Rock", bands: [4, 3, 1, -1, -2, 0, 2, 3, 4, 3] },
+  { id: "hip-hop", name: "Hip-Hop", bands: [5, 5, 3, 1, -1, -1, 1, 2, 3, 2] },
+  { id: "pop", name: "Pop", bands: [-1, 1, 3, 3, 1, 0, 1, 2, 3, 2] },
+  { id: "electronic", name: "Electronic", bands: [5, 4, 2, 0, -2, 0, 2, 3, 4, 5] },
+  { id: "jazz", name: "Jazz", bands: [3, 2, 1, 2, -1, -1, 0, 1, 2, 3] },
+  { id: "classical", name: "Classical", bands: [3, 2, 1, 0, -1, -1, 0, 2, 3, 3] }
+];
+
 const DEFAULTS = {
   speed: 1,
   preservePitch: false,
@@ -29,35 +62,54 @@ const valueRanges = {
   volume: { min: 0, max: 1000, step: 1, decimals: 0 }
 };
 
+const mainView = document.querySelector("#main-view");
+const eqView = document.querySelector("#eq-view");
+const eqOpenButton = document.querySelector("#eq-open");
+const eqBackButton = document.querySelector("#eq-back");
+const eqResetButton = document.querySelector("#eq-reset");
+const eqPresetBadge = document.querySelector("#eq-preset-badge");
+const eqBandsContainer = document.querySelector("#eq-bands");
+const eqPresetsContainer = document.querySelector("#eq-presets");
+const eqBassNote = document.querySelector("#eq-bass-note");
 const status = document.querySelector("#status");
 const preservePitch = document.querySelector("#preserve-pitch");
 const resetButton = document.querySelector("#reset");
-const accentControl = document.querySelector(".accent-control");
-const accentToggle = document.querySelector("#accent-toggle");
-const accentPalette = document.querySelector("#accent-palette");
+const settingsControl = document.querySelector(".settings-control");
+const settingsToggle = document.querySelector("#settings-toggle");
+const settingsPopover = document.querySelector("#settings-popover");
 const accentOptions = [...document.querySelectorAll(".accent-option")];
-const themeToggle = document.querySelector("#theme-toggle");
+const themeButtons = [...document.querySelectorAll("[data-theme-choice]")];
 const scaleDecreaseButton = document.querySelector("#scale-decrease");
 const scaleIncreaseButton = document.querySelector("#scale-increase");
+const scaleValue = document.querySelector("#scale-value");
 const captureToggle = document.querySelector("#capture-toggle");
 const detectedKey = document.querySelector("#detected-key");
 const waveform = document.querySelector(".waveform");
 const waveformBars = waveform ? [...waveform.querySelectorAll(".waveform-bar")] : [];
 const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-const currentSettings = { ...DEFAULTS };
+
+const currentSettings = {
+  ...DEFAULTS,
+  eqBands: [...DEFAULT_EQ_BANDS],
+  eqPreset: DEFAULT_EQ_PRESET
+};
+
 const DEFAULT_THEME = "dark";
 const DEFAULT_ACCENT = "blue";
 const ACCENT_PRESETS = ["blue", "red", "orange", "yellow", "green", "cyan", "purple", "monochrome"];
 const DEFAULT_UI_SCALE = 1;
-const MIN_UI_SCALE = 0.9;
-const MAX_UI_SCALE = 1.3;
-const UI_SCALE_STEP = 0.1;
+const MIN_UI_SCALE = 0.75;
+const MAX_UI_SCALE = 1.5;
+const UI_SCALE_STEP = 0.05;
 const STORAGE_DEFAULTS = {
   ...DEFAULTS,
+  eqBands: [...DEFAULT_EQ_BANDS],
+  eqPreset: DEFAULT_EQ_PRESET,
   theme: DEFAULT_THEME,
   accent: DEFAULT_ACCENT,
   uiScale: DEFAULT_UI_SCALE
 };
+
 let uiScale = DEFAULT_UI_SCALE;
 let activeTabId;
 let captureActive = false;
@@ -69,10 +121,19 @@ let storageFlushTask;
 let pendingSaveMessage = "";
 let activeDragState;
 
+const eqBandSliders = [];
+const eqBandValueLabels = [];
+const eqPresetButtons = new Map();
+
+const WAVEFORM_LERP_FACTOR = 0.28;
+const WAVEFORM_SETTLE_EPSILON = 0.002;
+const targetBars = new Array(waveformBars.length).fill(0);
+const displayBars = new Array(waveformBars.length).fill(0);
+let waveformRafId;
+
 const SLIDER_MAX = 1000;
 const SLIDER_MIDDLE = SLIDER_MAX / 2;
 const SNAP_TOLERANCE = 1;
-const SNAP_RELEASE_DISTANCE = 14;
 const STORAGE_DEBOUNCE_MS = 180;
 
 function formatNumber(key, value) {
@@ -91,6 +152,261 @@ function formatValue(key, value) {
       return `${formatNumber(key, value)} dB`;
     case "volume":
       return `${formatNumber(key, value)}%`;
+  }
+}
+
+function normalizeEqBand(rawValue) {
+  const numeric = Number(rawValue);
+  if (!Number.isFinite(numeric)) {
+    return 0;
+  }
+  const bounded = Math.min(EQ_MAX_DB, Math.max(EQ_MIN_DB, numeric));
+  const stepped = Math.round(bounded / EQ_STEP_DB) * EQ_STEP_DB;
+  return stepped === 0 ? 0 : Number(stepped.toFixed(1));
+}
+
+function normalizeEqBands(rawBands) {
+  if (!Array.isArray(rawBands)) {
+    return [...DEFAULT_EQ_BANDS];
+  }
+  return Array.from({ length: EQ_BAND_COUNT }, (_, index) => normalizeEqBand(rawBands[index]));
+}
+
+function eqBandsEqual(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== EQ_BAND_COUNT || b.length !== EQ_BAND_COUNT) {
+    return false;
+  }
+  return a.every((value, index) => value === b[index]);
+}
+
+function findMatchingEqPreset(bands) {
+  const preset = EQ_PRESETS.find((item) => eqBandsEqual(item.bands, bands));
+  return preset ? preset.id : "custom";
+}
+
+function getEqPresetName(presetId) {
+  const preset = EQ_PRESETS.find((item) => item.id === presetId);
+  return preset ? preset.name : "Custom";
+}
+
+function formatEqDb(value) {
+  const normalized = normalizeEqBand(value);
+  if (normalized === 0) {
+    return "0";
+  }
+  const text = Number.isInteger(normalized) ? String(normalized) : normalized.toFixed(1);
+  return normalized > 0 ? `+${text}` : text;
+}
+
+function updateEqBandUi(index, value) {
+  const normalized = normalizeEqBand(value);
+  const slider = eqBandSliders[index];
+  const label = eqBandValueLabels[index];
+  if (slider) {
+    const nextValue = String(normalized);
+    if (slider.value !== nextValue) {
+      slider.value = nextValue;
+    }
+    const percent = ((normalized - EQ_MIN_DB) / (EQ_MAX_DB - EQ_MIN_DB)) * 100;
+    const fillStart = Math.min(50, percent);
+    const fillEnd = Math.max(50, percent);
+    slider.style.setProperty("--eq-fill-start", `${fillStart}%`);
+    slider.style.setProperty("--eq-fill-end", `${fillEnd}%`);
+    slider.setAttribute("aria-valuenow", String(normalized));
+    slider.setAttribute("aria-valuetext", `${formatEqDb(normalized)} dB`);
+  }
+  if (label) {
+    label.textContent = formatEqDb(normalized);
+    if (normalized !== 0) {
+      label.dataset.nonzero = "true";
+    } else {
+      delete label.dataset.nonzero;
+    }
+  }
+}
+
+function updateEqPresetUi(presetId) {
+  currentSettings.eqPreset = presetId;
+  if (eqPresetBadge) {
+    eqPresetBadge.textContent = getEqPresetName(presetId);
+  }
+  for (const [id, button] of eqPresetButtons.entries()) {
+    button.setAttribute("aria-pressed", String(id === presetId));
+  }
+}
+
+function displayEqSettings(bands, presetId) {
+  const normalizedBands = normalizeEqBands(bands);
+  currentSettings.eqBands = normalizedBands;
+  for (let i = 0; i < EQ_BAND_COUNT; i += 1) {
+    updateEqBandUi(i, normalizedBands[i]);
+  }
+  const resolvedPreset = findMatchingEqPreset(normalizedBands);
+  updateEqPresetUi(presetId === resolvedPreset ? presetId : resolvedPreset);
+}
+
+function applyEqBands(bands, { presetId, immediate = false, message = "EQ updated" } = {}) {
+  const normalizedBands = normalizeEqBands(bands);
+  const resolvedPreset = presetId && EQ_PRESETS.some((p) => p.id === presetId && eqBandsEqual(p.bands, normalizedBands))
+    ? presetId
+    : findMatchingEqPreset(normalizedBands);
+  currentSettings.eqBands = normalizedBands;
+  for (let i = 0; i < EQ_BAND_COUNT; i += 1) {
+    updateEqBandUi(i, normalizedBands[i]);
+  }
+  updateEqPresetUi(resolvedPreset);
+  saveSettings(
+    { eqBands: [...normalizedBands], eqPreset: resolvedPreset },
+    message,
+    { immediate }
+  );
+}
+
+function buildEqUi() {
+  if (!eqBandsContainer || !eqPresetsContainer) {
+    return;
+  }
+
+  const bandsFragment = document.createDocumentFragment();
+  for (let i = 0; i < EQ_BAND_COUNT; i += 1) {
+    const band = document.createElement("div");
+    band.className = "eq-band";
+
+    const valueLabel = document.createElement("span");
+    valueLabel.className = "eq-band-value";
+    valueLabel.textContent = "0";
+    valueLabel.setAttribute("aria-hidden", "true");
+
+    const sliderWrap = document.createElement("div");
+    sliderWrap.className = "eq-slider-wrap";
+
+    const slider = document.createElement("input");
+    slider.type = "range";
+    slider.className = "eq-slider";
+    slider.id = `eq-band-${i}`;
+    slider.min = String(EQ_MIN_DB);
+    slider.max = String(EQ_MAX_DB);
+    slider.step = String(EQ_STEP_DB);
+    slider.value = "0";
+    slider.setAttribute("aria-label", `${EQ_BAND_ARIA_LABELS[i]} equalizer band`);
+    slider.setAttribute("aria-valuemin", String(EQ_MIN_DB));
+    slider.setAttribute("aria-valuemax", String(EQ_MAX_DB));
+    slider.setAttribute("aria-valuenow", "0");
+    slider.setAttribute("aria-valuetext", "0 dB");
+
+    const eqDragState = { active: false, lastValue: 0, locked: false };
+    slider.addEventListener("pointerdown", () => {
+      eqDragState.active = true;
+      eqDragState.lastValue = normalizeEqBand(slider.value);
+      eqDragState.locked = false;
+    });
+    const endEqDrag = () => {
+      eqDragState.active = false;
+      eqDragState.locked = false;
+    };
+    document.addEventListener("pointerup", endEqDrag);
+    document.addEventListener("pointercancel", endEqDrag);
+
+    slider.addEventListener("input", () => {
+      const rawValue = normalizeEqBand(slider.value);
+      let nextValue = rawValue;
+      if (eqDragState.active) {
+        if (eqDragState.locked) {
+          nextValue = 0;
+        } else if (
+          (eqDragState.lastValue < 0 && rawValue >= 0)
+          || (eqDragState.lastValue > 0 && rawValue <= 0)
+        ) {
+          eqDragState.locked = true;
+          nextValue = 0;
+        }
+        eqDragState.lastValue = nextValue;
+        if (eqDragState.locked && slider.value !== "0") {
+          slider.value = "0";
+        }
+      }
+      if (nextValue === currentSettings.eqBands[i]) {
+        return;
+      }
+      const nextBands = [...currentSettings.eqBands];
+      nextBands[i] = nextValue;
+      currentSettings.eqBands = nextBands;
+      updateEqBandUi(i, nextValue);
+      const nextPreset = findMatchingEqPreset(nextBands);
+      updateEqPresetUi(nextPreset);
+      saveSettings({ eqBands: [...nextBands], eqPreset: nextPreset }, "EQ updated");
+    });
+
+    slider.addEventListener("change", () => flushStoragePatch());
+
+    slider.addEventListener("dblclick", () => {
+      const nextBands = [...currentSettings.eqBands];
+      nextBands[i] = 0;
+      applyEqBands(nextBands, { immediate: true, message: "EQ band reset" });
+    });
+
+    slider.addEventListener("wheel", (event) => {
+      if (event.deltaY === 0) {
+        return;
+      }
+      event.preventDefault();
+      const delta = event.deltaY < 0 ? EQ_STEP_DB : -EQ_STEP_DB;
+      const nextValue = normalizeEqBand(currentSettings.eqBands[i] + delta);
+      if (nextValue === currentSettings.eqBands[i]) {
+        return;
+      }
+      const nextBands = [...currentSettings.eqBands];
+      nextBands[i] = nextValue;
+      applyEqBands(nextBands, { message: "EQ updated" });
+    }, { passive: false });
+
+    sliderWrap.append(slider);
+
+    const freqLabel = document.createElement("span");
+    freqLabel.className = "eq-band-freq";
+    freqLabel.textContent = EQ_BAND_LABELS[i];
+    freqLabel.setAttribute("aria-hidden", "true");
+
+    band.append(valueLabel, sliderWrap, freqLabel);
+    bandsFragment.append(band);
+
+    eqBandSliders.push(slider);
+    eqBandValueLabels.push(valueLabel);
+  }
+  eqBandsContainer.append(bandsFragment);
+
+  const presetsFragment = document.createDocumentFragment();
+  for (const preset of EQ_PRESETS) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "eq-preset-btn";
+    button.dataset.preset = preset.id;
+    button.textContent = preset.name;
+    button.setAttribute("aria-pressed", String(preset.id === DEFAULT_EQ_PRESET));
+    button.addEventListener("click", () => {
+      applyEqBands(preset.bands, {
+        presetId: preset.id,
+        immediate: true,
+        message: `${preset.name} EQ preset applied`
+      });
+    });
+    presetsFragment.append(button);
+    eqPresetButtons.set(preset.id, button);
+  }
+  eqPresetsContainer.append(presetsFragment);
+}
+
+function setEqViewOpen(isOpen) {
+  if (isOpen) {
+    setSettingsPopoverOpen(false);
+  }
+  mainView.hidden = isOpen;
+  eqView.hidden = !isOpen;
+  document.body.classList.toggle("eq-open", isOpen);
+  if (isOpen) {
+    eqBackButton.focus();
+  } else if (eqOpenButton) {
+    eqOpenButton.focus();
   }
 }
 
@@ -137,6 +453,21 @@ function positionAtValue(key, value) {
   return Math.round(fraction * SLIDER_MAX);
 }
 
+function updateEqBassNote() {
+  if (!eqBassNote) {
+    return;
+  }
+  const bass = currentSettings.bass;
+  if (!bass) {
+    eqBassNote.hidden = true;
+    eqBassNote.textContent = "";
+    return;
+  }
+  const sign = bass > 0 ? "+" : "";
+  eqBassNote.textContent = `Bass slider active (${sign}${bass} dB at 120 Hz)`;
+  eqBassNote.hidden = false;
+}
+
 function updateSliderProgress(control) {
   const percent = (Number(control.value) / SLIDER_MAX) * 100;
   control.style.setProperty("--slider-progress", `${percent}%`);
@@ -167,6 +498,9 @@ function updateSingleControl(key, value, { updateSlider = true, resizeField = fa
   );
   control.setAttribute("aria-valuenow", String(accessibleValue));
   control.setAttribute("aria-valuetext", formatValue(key, normalized));
+  if (key === "bass") {
+    updateEqBassNote();
+  }
 }
 
 function displaySettings(settings) {
@@ -175,6 +509,9 @@ function displaySettings(settings) {
   }
   currentSettings.preservePitch = Boolean(settings.preservePitch);
   preservePitch.checked = currentSettings.preservePitch;
+  if ("eqBands" in settings || "eqPreset" in settings) {
+    displayEqSettings(settings.eqBands, settings.eqPreset);
+  }
 }
 
 function resizeValueField(field, extraCharacters = 0) {
@@ -187,35 +524,37 @@ function resizeValueField(field, extraCharacters = 0) {
 
 function settingsSnapshot() {
   return {
-    ...currentSettings,
-    preservePitch: preservePitch.checked
+    speed: currentSettings.speed,
+    preservePitch: preservePitch.checked,
+    bass: currentSettings.bass,
+    volume: currentSettings.volume,
+    eqBands: [...currentSettings.eqBands],
+    eqPreset: currentSettings.eqPreset
   };
 }
 
 function applyTheme(theme) {
   const isLight = theme === "light";
-  const nextTheme = isLight ? "dark" : "light";
-  document.documentElement.dataset.theme = isLight ? "light" : "dark";
-  themeToggle.setAttribute("aria-pressed", String(isLight));
-  themeToggle.setAttribute("aria-label", `Switch to ${nextTheme} mode`);
-  themeToggle.title = `Switch to ${nextTheme} mode`;
+  const resolvedTheme = isLight ? "light" : "dark";
+  document.documentElement.dataset.theme = resolvedTheme;
+  for (const button of themeButtons) {
+    button.setAttribute("aria-pressed", String(button.dataset.themeChoice === resolvedTheme));
+  }
+  return resolvedTheme;
 }
 
 function applyAccent(accent) {
   const selectedAccent = ACCENT_PRESETS.includes(accent) ? accent : DEFAULT_ACCENT;
-  const displayName = selectedAccent[0].toUpperCase() + selectedAccent.slice(1);
   document.documentElement.dataset.accent = selectedAccent;
-  accentToggle.setAttribute("aria-label", `Choose accent color, currently ${displayName}`);
-  accentToggle.title = `${displayName} accent`;
   for (const option of accentOptions) {
     option.setAttribute("aria-pressed", String(option.dataset.accent === selectedAccent));
   }
   return selectedAccent;
 }
 
-function setAccentPaletteOpen(isOpen) {
-  accentPalette.hidden = !isOpen;
-  accentToggle.setAttribute("aria-expanded", String(isOpen));
+function setSettingsPopoverOpen(isOpen) {
+  settingsPopover.hidden = !isOpen;
+  settingsToggle.setAttribute("aria-expanded", String(isOpen));
 }
 
 function normalizeUiScale(value) {
@@ -224,19 +563,20 @@ function normalizeUiScale(value) {
     return DEFAULT_UI_SCALE;
   }
   const stepped = Math.round(numeric / UI_SCALE_STEP) * UI_SCALE_STEP;
-  return Number(Math.min(MAX_UI_SCALE, Math.max(MIN_UI_SCALE, stepped)).toFixed(1));
+  return Number(Math.min(MAX_UI_SCALE, Math.max(MIN_UI_SCALE, stepped)).toFixed(2));
 }
 
 function applyUiScale(value) {
   uiScale = normalizeUiScale(value);
   document.documentElement.style.zoom = String(uiScale);
+  scaleValue.textContent = `${Math.round(uiScale * 100)}%`;
   scaleDecreaseButton.disabled = uiScale <= MIN_UI_SCALE;
   scaleIncreaseButton.disabled = uiScale >= MAX_UI_SCALE;
 }
 
 function sendLiveSettings(patch) {
   const hasPlayback = "speed" in patch || "preservePitch" in patch;
-  const hasAudio = "bass" in patch || "volume" in patch;
+  const hasAudio = "bass" in patch || "volume" in patch || "eqBands" in patch;
 
   if (activeTabId !== undefined && (hasPlayback || (hasAudio && !captureActive))) {
     chrome.tabs.sendMessage(activeTabId, {
@@ -245,13 +585,15 @@ function sendLiveSettings(patch) {
     }).catch(() => {});
   }
   if (hasAudio && captureActive) {
+    const offscreenPatch = {
+      ...(Object.hasOwn(patch, "bass") ? { bass: patch.bass } : {}),
+      ...(Object.hasOwn(patch, "volume") ? { volume: patch.volume } : {}),
+      ...(Object.hasOwn(patch, "eqBands") ? { eqBands: patch.eqBands } : {})
+    };
     chrome.runtime.sendMessage({
       target: "offscreen",
       type: "settings:update",
-      settings: {
-        ...(Object.hasOwn(patch, "bass") ? { bass: patch.bass } : {}),
-        ...(Object.hasOwn(patch, "volume") ? { volume: patch.volume } : {})
-      }
+      settings: offscreenPatch
     }).catch(() => {});
   }
 }
@@ -341,11 +683,7 @@ function handleSliderInput(key, dragState) {
 
   if (dragState.active) {
     if (dragState.locked) {
-      if (Math.abs(rawPosition - SLIDER_MIDDLE) > SNAP_RELEASE_DISTANCE) {
-        dragState.locked = false;
-      } else {
-        effectivePosition = SLIDER_MIDDLE;
-      }
+      effectivePosition = SLIDER_MIDDLE;
     } else {
       const lastPosition = dragState.lastPosition;
       const reachedNeutralFromLeft = lastPosition < SLIDER_MIDDLE
@@ -357,7 +695,7 @@ function handleSliderInput(key, dragState) {
         effectivePosition = SLIDER_MIDDLE;
       }
     }
-    dragState.lastPosition = rawPosition;
+    dragState.lastPosition = effectivePosition;
     if (dragState.locked && control.value !== String(SLIDER_MIDDLE)) {
       control.value = String(SLIDER_MIDDLE);
     }
@@ -392,6 +730,9 @@ function handleNumberInput(key) {
   );
   control.setAttribute("aria-valuenow", String(accessibleValue));
   control.setAttribute("aria-valuetext", formatValue(key, value));
+  if (key === "bass") {
+    updateEqBassNote();
+  }
   saveSettings({ [key]: value });
 }
 
@@ -500,20 +841,45 @@ preservePitch.addEventListener("change", () => {
 });
 
 resetButton.addEventListener("click", () => {
-  displaySettings(DEFAULTS);
-  saveSettings({ ...DEFAULTS }, "Reset to defaults", { immediate: true });
+  const resetState = {
+    ...DEFAULTS,
+    eqBands: [...DEFAULT_EQ_BANDS],
+    eqPreset: DEFAULT_EQ_PRESET
+  };
+  displaySettings(resetState);
+  saveSettings(resetState, "Reset to defaults", { immediate: true });
 });
+
+buildEqUi();
+displayEqSettings(DEFAULT_EQ_BANDS, DEFAULT_EQ_PRESET);
+
+if (eqOpenButton) {
+  eqOpenButton.addEventListener("click", () => setEqViewOpen(true));
+}
+if (eqBackButton) {
+  eqBackButton.addEventListener("click", () => setEqViewOpen(false));
+}
+if (eqResetButton) {
+  eqResetButton.addEventListener("click", () => {
+    applyEqBands(DEFAULT_EQ_BANDS, {
+      presetId: DEFAULT_EQ_PRESET,
+      immediate: true,
+      message: "Equalizer reset to Flat"
+    });
+  });
+}
 
 applyTheme(DEFAULT_THEME);
 applyAccent(DEFAULT_ACCENT);
-accentToggle.addEventListener("click", () => {
-  setAccentPaletteOpen(accentPalette.hidden);
+applyUiScale(DEFAULT_UI_SCALE);
+
+settingsToggle.addEventListener("click", () => {
+  setSettingsPopoverOpen(settingsPopover.hidden);
 });
 
 for (const option of accentOptions) {
   option.addEventListener("click", async () => {
     const accent = applyAccent(option.dataset.accent);
-    setAccentPaletteOpen(false);
     try {
       await chrome.storage.local.set({ accent });
     } catch (error) {
@@ -523,27 +889,33 @@ for (const option of accentOptions) {
   });
 }
 
+for (const button of themeButtons) {
+  button.addEventListener("click", async () => {
+    const nextTheme = applyTheme(button.dataset.themeChoice);
+    try {
+      await chrome.storage.local.set({ theme: nextTheme });
+    } catch (error) {
+      console.error("Could not save the color theme:", error);
+      status.textContent = "Could not save the color theme";
+    }
+  });
+}
+
 document.addEventListener("click", (event) => {
-  if (!accentControl.contains(event.target)) {
-    setAccentPaletteOpen(false);
+  if (!settingsPopover.hidden && !settingsControl.contains(event.target)) {
+    setSettingsPopoverOpen(false);
   }
 });
 
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !accentPalette.hidden) {
-    setAccentPaletteOpen(false);
-    accentToggle.focus();
+  if (event.key !== "Escape") {
+    return;
   }
-});
-
-themeToggle.addEventListener("click", async () => {
-  const nextTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-  applyTheme(nextTheme);
-  try {
-    await chrome.storage.local.set({ theme: nextTheme });
-  } catch (error) {
-    console.error("Could not save the color theme:", error);
-    status.textContent = "Could not save the color theme";
+  if (!settingsPopover.hidden) {
+    setSettingsPopoverOpen(false);
+    settingsToggle.focus();
+  } else if (!eqView.hidden) {
+    setEqViewOpen(false);
   }
 });
 
@@ -566,19 +938,28 @@ async function saveUiScale(value) {
 }
 
 chrome.storage.local.get(STORAGE_DEFAULTS).then(async (storedSettings) => {
-  displaySettings({ ...DEFAULTS, ...storedSettings });
-  applyTheme(storedSettings.theme);
+  displaySettings({
+    ...DEFAULTS,
+    ...storedSettings,
+    eqBands: storedSettings.eqBands,
+    eqPreset: storedSettings.eqPreset
+  });
+  const theme = applyTheme(storedSettings.theme);
   const accent = applyAccent(storedSettings.accent);
   applyUiScale(storedSettings.uiScale);
   const normalized = settingsSnapshot();
   const hasUnnormalizedSettings = Object.keys(DEFAULTS)
     .some((key) => storedSettings[key] !== normalized[key]);
+  const hasUnnormalizedEq = !eqBandsEqual(storedSettings.eqBands, normalized.eqBands)
+    || storedSettings.eqPreset !== normalized.eqPreset;
   if (
     hasUnnormalizedSettings
+    || hasUnnormalizedEq
+    || storedSettings.theme !== theme
     || storedSettings.accent !== accent
     || storedSettings.uiScale !== uiScale
   ) {
-    await chrome.storage.local.set({ ...normalized, accent, uiScale });
+    await chrome.storage.local.set({ ...normalized, theme, accent, uiScale });
   }
 }).catch((error) => {
   console.error("Could not load audio settings:", error);
@@ -588,7 +969,40 @@ chrome.storage.local.get(STORAGE_DEFAULTS).then(async (storedSettings) => {
   status.textContent = "Could not load settings";
 });
 
+function stopWaveformAnimation() {
+  if (waveformRafId !== undefined) {
+    cancelAnimationFrame(waveformRafId);
+    waveformRafId = undefined;
+  }
+}
+
+function stepLiveWaveform() {
+  waveformRafId = undefined;
+  if (!waveform || reducedMotionQuery.matches || waveform.dataset.live !== "true") {
+    return;
+  }
+  let maxDelta = 0;
+  for (let i = 0; i < waveformBars.length; i += 1) {
+    const rawDelta = targetBars[i] - displayBars[i];
+    if (Math.abs(rawDelta) > maxDelta) {
+      maxDelta = Math.abs(rawDelta);
+    }
+    const next = displayBars[i] + rawDelta * WAVEFORM_LERP_FACTOR;
+    displayBars[i] = Math.abs(targetBars[i] - next) < WAVEFORM_SETTLE_EPSILON
+      ? targetBars[i]
+      : next;
+    const scale = 0.06 + displayBars[i] * 0.94;
+    waveformBars[i].style.transform = `scaleY(${scale.toFixed(3)})`;
+  }
+  if (maxDelta >= WAVEFORM_SETTLE_EPSILON) {
+    waveformRafId = requestAnimationFrame(stepLiveWaveform);
+  }
+}
+
 function clearLiveWaveform() {
+  stopWaveformAnimation();
+  targetBars.fill(0);
+  displayBars.fill(0);
   if (!waveform) {
     return;
   }
@@ -603,11 +1017,13 @@ function renderLiveWaveform(bars) {
     return;
   }
   waveform.dataset.live = "true";
-  const count = Math.min(waveformBars.length, bars.length);
-  for (let i = 0; i < count; i += 1) {
-    const level = Math.min(1, Math.max(0, Number(bars[i]) || 0));
-    const scale = 0.14 + level * 0.92;
-    waveformBars[i].style.transform = `scaleY(${scale.toFixed(3)})`;
+  for (let i = 0; i < waveformBars.length; i += 1) {
+    targetBars[i] = i < bars.length
+      ? Math.min(1, Math.max(0, Number(bars[i]) || 0))
+      : 0;
+  }
+  if (waveformRafId === undefined) {
+    waveformRafId = requestAnimationFrame(stepLiveWaveform);
   }
 }
 

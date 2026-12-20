@@ -10,21 +10,23 @@ analyzes audio playback in the active tab. Requires Chrome 116+ for offscreen
   document (`reasons: ["USER_MEDIA"]`), starts/stops `tabCapture` via
   `chrome.tabCapture.getMediaStreamId`, aggregates key-analysis updates from
   content scripts and offscreen capture (using synthetic `frameId = -1` for
-  offscreen, expiring entries after 1500 ms), coalesces `bass`/`volume` storage
-  updates to offscreen, and notifies tab frames via
+  offscreen, expiring entries after 1500 ms), coalesces `bass`/`volume`/
+  `eqBands` storage updates to offscreen, and notifies tab frames via
   `globalThis.__asherAudioSetTabCaptureActive`.
 - `offscreen.html` / `offscreen.js` consume the captured tab stream through
-  `lowshelf` (120 Hz) → `GainNode` → speakers, plus muted `AnalyserNode`
-  branches for key analysis (`fftSize = 4096`, `smoothingTimeConstant = 0.12`,
-  post-gain) and the live popup visualizer (`fftSize = 2048`,
-  `smoothingTimeConstant = 0.62`, streamed over `chrome.runtime` port
-  `"visualizer"` only while subscribed). Only `bass` and `volume` apply here; a
+  `lowshelf` (120 Hz) → 10-band graphic EQ (`31.25 Hz` lowshelf, 8 peaking
+  `Q = 1.4`, `16 kHz` highshelf, `[-12, 12]` dB) → `GainNode` → speakers, plus
+  muted `AnalyserNode` branches for key analysis (`fftSize = 4096`,
+  `smoothingTimeConstant = 0.12`, post-gain) and the live popup EQ viewer
+  (`fftSize = 4096`, `smoothingTimeConstant = 0.66`, streamed over
+  `chrome.runtime` port `"visualizer"` only while subscribed). A
   `settingsVersion` guard prevents startup races from overwriting newer updates.
 - `key-analysis.js` is shared by `offscreen.html` and `content.js`. It extracts
   12-bin chroma from FFT peaks (70–1800 Hz, ≥ −55 dB, top 8 peaks), scores all
   24 major/minor keys via Krumhansl-Schmuckler Pearson correlation over a
-  30-second rolling window, and exposes `createVisualizerSampler` (11
-  log-spaced bands, 50 Hz–14 kHz, mirrored across 21 bars).
+  30-second rolling window, and exposes `createVisualizerSampler` (20
+  log-spaced left-to-right EQ bands, 20 Hz–20 kHz, DC bin excluded, +2.2 dB/oct
+  tilt, attack `0.40` / decay `0.15`).
 - `content.js` runs in all matching frames (`document_idle`,
   `match_origin_as_fallback: true`). It tracks `<audio>`/`<video>` elements via
   `WeakRef`s (avoiding full DOM rescans on setting updates), applies
@@ -54,10 +56,14 @@ analyzes audio playback in the active tab. Requires Chrome 116+ for offscreen
 ## Popup controls
 
 - **Header:** Bouncing `♫` link and `ASHER AUDIO` brand words (smaller bounce
-  under `prefers-reduced-motion`), decorative 21-bar CSS waveform graphic below
-  the brand title reflecting `idle` / `listening` / `active` state (animations
-  disabled under `prefers-reduced-motion`), and the key-analysis panel with
+  under `prefers-reduced-motion`), clickable live 20-band segmented EQ spectrum
+  viewer (20 Hz–20 kHz, smoothed via `requestAnimationFrame`, same panel shade
+  as the key box) that opens `#eq-view`, and the key-analysis panel with
   detected key and **Listen to tab** / **Stop listening** toggle.
+- **10-band EQ screen (`#eq-view`, `430px` wide):** Back button, preset badge,
+  Reset to Flat, 10 vertical sliders (`31 Hz`–`16 kHz`, `−12` to `+12 dB`,
+  bipolar fill, double-click reset), and 10 presets (**Flat** first, V-Shape,
+  Bass Boost, Vocal, Rock, Hip-Hop, Pop, Electronic, Jazz, Classical).
 - **Speed slider:** 0.25x–2.5x, default 1x; editable value supports 0.0625x–16x.
 - **Preserve pitch:** checkbox, off by default; controls `media.preservesPitch`
   on media elements only.
@@ -66,10 +72,10 @@ analyzes audio playback in the active tab. Requires Chrome 116+ for offscreen
 - **Volume slider:** 0%–300%, default 100%; editable value supports 0%–1000%
   and applies while typing.
 - **Sliders & footer:** Sliders snap to defaults when dragged across the center
-  and reset on double-click; **Reset** restores audio defaults. Theme
-  (dark/light), accent preset (blue default, red, orange, yellow, green, cyan,
-  purple, monochrome), and popup scale (90%–130% in 10% steps) persist across
-  tabs.
+  and reset on double-click; **Reset** restores all audio defaults including
+  EQ. The bottom-left gear icon toggles a single unified settings popover
+  containing **Color** (8 accent swatches), **Size** (75%–150% in 5% steps),
+  and **Theme** (Dark/Light segmented toggle); all persist across tabs.
 
 ## Known constraints
 
@@ -98,7 +104,7 @@ git diff --check
 ```
 
 Manual checks: load the repo folder unpacked from `chrome://extensions` in
-Chrome 116+, then verify popup layout (dark/light themes, accents, 90%–130%
+Chrome 116+, then verify popup layout (dark/light themes, accents, 75%–150%
 scale, waveform states), tab capture and key analysis (including SoundCloud
 pages without exposed media elements), audio return to speakers, capture
 stop/move, and native speed controls on embedded frames, open shadow roots, and

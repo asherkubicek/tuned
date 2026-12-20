@@ -17,14 +17,19 @@ Chromium browsers like Brave).
   also scroll, use the arrow keys, double-click a slider to reset it, or click
   **Reset** to put all audio settings back to normal. Bass and volume changes
   apply as you type.
-- **Live visualizer and key finder:** The top bar shows a live 21-bar sound
-  visualizer that moves with the audio playing while the popup is open. Next to
-  it, you'll see the detected musical key and the **Listen to tab** /
-  **Stop listening** button.
-- **Custom look:** Switch between dark and light mode, pick from 8 accent
-  colors (blue, red, orange, yellow, green, cyan, purple, or monochrome), and
-  resize the popup from 90% to 130%. Your look preferences are saved across
-  tabs.
+- **Live EQ viewer & 10-band EQ:** The top bar shows a smooth, live 20-band
+  spectrum viewer (20 Hz on the left to 20,000 Hz on the right) while the popup
+  is open. **Click the viewer** to open the **10-band EQ** screen (`31 Hz` to
+  `16 kHz`, `−12` to `+12 dB`) with 10 built-in presets including **Flat**
+  (default), **V-Shape**, **Bass Boost**, **Vocal**, and six music genres
+  (Rock, Hip-Hop, Pop, Electronic, Jazz, and Classical). Double-click any EQ
+  slider to reset that band to `0 dB`, or click **Back** to return.
+- **Key finder:** Next to the spectrum viewer, you'll see the detected musical
+  key and the **Listen to tab** / **Stop listening** button.
+- **Simple settings menu:** Click the **gear icon** in the bottom-left corner
+  to pick your accent color (8 choices), resize the popup (75%–150%), or switch
+  between **Dark** and **Light** mode — all in one clean menu. Your look
+  preferences are saved across tabs.
 
 ## How to install it
 
