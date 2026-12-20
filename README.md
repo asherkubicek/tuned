@@ -1,8 +1,16 @@
-# Asher Audio
+![Asher Audio Banner](docs/banner.png)
 
 Asher Audio is a simple Chrome extension that lets you adjust and analyze
 audio in your current tab. It works in Chrome 116 or newer (and other
 Chromium browsers like Brave).
+
+## Preview
+
+![Main controls, live key detection, and settings menu](docs/main-controls.png)
+
+![10-band equalizer with presets and custom slots](docs/equalizer.png)
+
+![All 8 accent colors across dark and light modes](docs/themes.png)
 
 ## What it does
 
