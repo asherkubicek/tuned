@@ -16,7 +16,9 @@
   globalThis[bridgeKey] = true;
 
   let settings = { speed: 1, preservePitch: false };
+  let bridgeAcked = false;
   const watchedMedia = new WeakSet();
+  const mediaToRef = new WeakMap();
   const mediaRefs = new Set();
   const sourceStates = new WeakMap();
   const sourceRefs = new Set();
@@ -37,7 +39,7 @@
     } catch (error) {
       console.error("Could not set page media playback speed:", error);
     }
-    if ("preservesPitch" in media) {
+    if ("preservesPitch" in media && media.preservesPitch !== settings.preservePitch) {
       try {
         media.preservesPitch = settings.preservePitch;
       } catch (error) {
@@ -46,29 +48,61 @@
     }
   }
 
+  function registerMediaRef(media) {
+    let ref = mediaToRef.get(media);
+    if (!ref) {
+      ref = new WeakRef(media);
+      mediaToRef.set(media, ref);
+    }
+    if (!mediaRefs.has(ref)) {
+      mediaRefs.add(ref);
+      media.addEventListener("ended", () => mediaRefs.delete(ref), { once: true });
+    }
+  }
+
   function trackMedia(media) {
     if (!watchedMedia.has(media)) {
       watchedMedia.add(media);
-      const ref = new WeakRef(media);
-      mediaRefs.add(ref);
       media.addEventListener("ratechange", () => {
         if (Math.abs(media.playbackRate - settings.speed) > 0.001) {
           applyMediaSettings(media);
         }
       });
-      media.addEventListener("ended", () => mediaRefs.delete(ref), { once: true });
     }
+    registerMediaRef(media);
     applyMediaSettings(media);
   }
 
   function applyBufferSourceRate(source, state, speed) {
+    if (source.context && source.context.state === "closed") {
+      return;
+    }
     const rate = state.baseRate * speed;
     if (!Number.isFinite(rate) || rate < 0) {
       return;
     }
+    if (
+      state.appliedSpeed === speed
+      && state.appliedRate !== undefined
+      && Math.abs(rate - state.appliedRate) < 1e-4
+    ) {
+      return;
+    }
     try {
-      source.playbackRate.setValueAtTime(rate, source.context.currentTime);
+      const param = source.playbackRate;
+      const now = source.context.currentTime;
+      if (typeof param.cancelAndHoldAtTime === "function") {
+        param.cancelAndHoldAtTime(now);
+      } else if (typeof param.cancelScheduledValues === "function") {
+        param.cancelScheduledValues(now);
+      }
+      if (typeof param.setTargetAtTime === "function") {
+        param.setTargetAtTime(rate, now, 0.008);
+      } else {
+        param.setValueAtTime(rate, now);
+      }
       state.appliedSpeed = speed;
+      state.appliedRate = rate;
     } catch (error) {
       console.error("Could not set Web Audio playback speed:", error);
     }
@@ -78,7 +112,12 @@
     if (sourceStates.has(source)) {
       return;
     }
-    sourceStates.set(source, { started: false, appliedSpeed: 1, baseRate: 1 });
+    sourceStates.set(source, {
+      started: false,
+      appliedSpeed: 1,
+      appliedRate: undefined,
+      baseRate: 1
+    });
   }
 
   function applySettings(nextSettings) {
@@ -86,10 +125,11 @@
     if (speed === null) {
       return;
     }
-    settings = {
-      speed,
-      preservePitch: Boolean(nextSettings.preservePitch)
-    };
+    const preservePitch = Boolean(nextSettings.preservePitch);
+    if (speed === settings.speed && preservePitch === settings.preservePitch) {
+      return;
+    }
+    settings = { speed, preservePitch };
 
     for (const ref of mediaRefs) {
       const media = ref.deref();
@@ -110,9 +150,9 @@
       if (!state || !state.started) {
         continue;
       }
-      const currentRate = Number(source.playbackRate.value);
-      if (Number.isFinite(currentRate) && state.appliedSpeed > 0) {
-        state.baseRate = currentRate / state.appliedSpeed;
+      if (source.context && source.context.state === "closed") {
+        sourceRefs.delete(ref);
+        continue;
       }
       applyBufferSourceRate(source, state, speed);
     }
@@ -153,16 +193,25 @@
     if (typeof nativeStart === "function") {
       sourcePrototype.start = function (...args) {
         const state = sourceStates.get(this);
+        let addedRef;
         if (state && !state.started) {
           const currentRate = Number(this.playbackRate.value);
           state.baseRate = Number.isFinite(currentRate) ? currentRate : 1;
           state.started = true;
-          const ref = new WeakRef(this);
-          sourceRefs.add(ref);
-          this.addEventListener("ended", () => sourceRefs.delete(ref), { once: true });
+          addedRef = new WeakRef(this);
+          sourceRefs.add(addedRef);
+          this.addEventListener("ended", () => sourceRefs.delete(addedRef), { once: true });
           applyBufferSourceRate(this, state, settings.speed);
         }
-        return Reflect.apply(nativeStart, this, args);
+        try {
+          return Reflect.apply(nativeStart, this, args);
+        } catch (error) {
+          if (state && addedRef) {
+            state.started = false;
+            sourceRefs.delete(addedRef);
+          }
+          throw error;
+        }
       };
     }
   }
@@ -191,12 +240,15 @@
     const message = event.data;
     if (
       event.source !== window
-      || event.origin !== location.origin
       || !message
       || message.source !== messageSource
       || message.type !== "settings:update"
     ) {
       return;
+    }
+    if (!bridgeAcked) {
+      bridgeAcked = true;
+      window.postMessage({ source: messageSource, type: "bridge:ready" }, "*");
     }
     applySettings(message);
   });

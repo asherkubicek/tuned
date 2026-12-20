@@ -6,8 +6,9 @@ const vm = require("node:vm");
 
 const script = readFileSync(join(__dirname, "..", "page-speed-control.js"), "utf8");
 
-function createHarness() {
+function createHarness({ origin = "https://soundcloud.com", staleAudioParam = false } = {}) {
   const listeners = new Map();
+  const posted = [];
   const window = {
     addEventListener(type, listener) {
       const entries = listeners.get(type) || [];
@@ -15,8 +16,9 @@ function createHarness() {
       listeners.set(type, entries);
     },
     postMessage(data) {
+      posted.push(data);
       for (const listener of listeners.get("message") || []) {
-        listener({ data, source: window, origin: "https://soundcloud.com" });
+        listener({ data, source: window, origin });
       }
     }
   };
@@ -28,10 +30,22 @@ function createHarness() {
       this.handlers = new Map();
     }
 
-    addEventListener(type, listener) {
+    addEventListener(type, listener, options) {
       const entries = this.handlers.get(type) || [];
-      entries.push(listener);
+      entries.push({ listener, once: Boolean(options && options.once) });
       this.handlers.set(type, entries);
+    }
+
+    dispatchEvent(type) {
+      const entries = this.handlers.get(type) || [];
+      const remaining = [];
+      for (const entry of entries) {
+        entry.listener();
+        if (!entry.once) {
+          remaining.push(entry);
+        }
+      }
+      this.handlers.set(type, remaining);
     }
 
     play() {
@@ -43,17 +57,29 @@ function createHarness() {
     constructor(context) {
       this.context = context;
       this.handlers = new Map();
+      this.scheduled = [];
       this.playbackRate = {
         value: 1,
+        cancelAndHoldAtTime() {},
+        cancelScheduledValues() {},
+        setTargetAtTime(value) {
+          this.lastTarget = value;
+          if (!staleAudioParam) {
+            this.value = value;
+          }
+        },
         setValueAtTime(value) {
-          this.value = value;
+          this.lastTarget = value;
+          if (!staleAudioParam) {
+            this.value = value;
+          }
         }
       };
     }
 
-    addEventListener(type, listener) {
+    addEventListener(type, listener, options) {
       const entries = this.handlers.get(type) || [];
-      entries.push(listener);
+      entries.push({ listener, once: Boolean(options && options.once) });
       this.handlers.set(type, entries);
     }
 
@@ -65,6 +91,7 @@ function createHarness() {
   class FakeAudioContext {
     constructor() {
       this.currentTime = 0;
+      this.state = "running";
     }
 
     createBufferSource() {
@@ -94,6 +121,7 @@ function createHarness() {
   return {
     FakeAudioContext,
     FakeMedia,
+    posted,
     sendSettings(settings) {
       window.postMessage({
         source: "__asherAudioPageSpeedBridge",
@@ -137,4 +165,66 @@ test("ignores invalid speed updates", () => {
 
   assert.equal(media.playbackRate, 1.5);
   assert.equal(media.preservesPitch, false);
+});
+
+test("does not drift baseRate during rapid speed changes with stale AudioParam.value", () => {
+  const { FakeAudioContext, sendSettings } = createHarness({ staleAudioParam: true });
+  const source = new FakeAudioContext().createBufferSource();
+  source.playbackRate.value = 1.25;
+  source.start();
+
+  for (const speed of [1.2, 1.5, 2, 1.1, 0.5, 0.25, 1]) {
+    sendSettings({ speed, preservePitch: false });
+  }
+
+  assert.equal(source.playbackRate.lastTarget, 1.25);
+});
+
+test("re-tracks replayed detached media after ended", () => {
+  const { FakeMedia, sendSettings } = createHarness();
+  const media = new FakeMedia();
+  media.play();
+  media.dispatchEvent("ended");
+  media.play();
+  sendSettings({ speed: 1.8, preservePitch: true });
+
+  assert.equal(media.playbackRate, 1.8);
+  assert.equal(media.preservesPitch, true);
+});
+
+test("accepts same-window messages in opaque origin fallback frames", () => {
+  const { FakeMedia, sendSettings } = createHarness({ origin: "null" });
+  const media = new FakeMedia();
+  media.play();
+  sendSettings({ speed: 1.4, preservePitch: true });
+
+  assert.equal(media.playbackRate, 1.4);
+  assert.equal(media.preservesPitch, true);
+});
+
+test("visualizer sampler outputs 21 symmetric normalized bars", () => {
+  const keyScript = readFileSync(join(__dirname, "..", "key-analysis.js"), "utf8");
+  const ctx = { globalThis: null };
+  ctx.globalThis = ctx;
+  vm.runInNewContext(keyScript, ctx);
+  const { createVisualizerSampler, VISUALIZER_BAR_COUNT } = ctx.__asherAudioKeyAnalysis;
+
+  const fftSize = 2048;
+  const binCount = fftSize / 2;
+  const analyser = {
+    fftSize,
+    frequencyBinCount: binCount,
+    getByteFrequencyData(target) {
+      target.fill(0);
+      target[3] = 240; // ~70 Hz bass energy
+    }
+  };
+
+  const sampler = createVisualizerSampler(analyser, 48000);
+  const frame = sampler.sample(true);
+  assert.equal(frame.bars.length, VISUALIZER_BAR_COUNT);
+  assert.equal(frame.hasEnergy, true);
+  assert.ok(frame.bars[10] > 0.2, "center bass bar should react");
+  assert.equal(frame.bars[0], frame.bars[20]);
+  assert.equal(frame.bars[5], frame.bars[15]);
 });

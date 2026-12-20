@@ -14,33 +14,42 @@ analyzes audio playback in the active tab. Requires Chrome 116+ for offscreen
   updates to offscreen, and notifies tab frames via
   `globalThis.__asherAudioSetTabCaptureActive`.
 - `offscreen.html` / `offscreen.js` consume the captured tab stream through
-  `lowshelf` (120 Hz) → `GainNode` → speakers, plus a muted `AnalyserNode`
-  (`fftSize = 4096`, `smoothingTimeConstant = 0.12`, post-gain). Only `bass`
-  and `volume` apply here; a `settingsVersion` guard prevents startup races
-  from overwriting newer updates.
+  `lowshelf` (120 Hz) → `GainNode` → speakers, plus muted `AnalyserNode`
+  branches for key analysis (`fftSize = 4096`, `smoothingTimeConstant = 0.12`,
+  post-gain) and the live popup visualizer (`fftSize = 2048`,
+  `smoothingTimeConstant = 0.62`, streamed over `chrome.runtime` port
+  `"visualizer"` only while subscribed). Only `bass` and `volume` apply here; a
+  `settingsVersion` guard prevents startup races from overwriting newer updates.
 - `key-analysis.js` is shared by `offscreen.html` and `content.js`. It extracts
-  12-bin chroma from FFT peaks (70–1800 Hz, ≥ −55 dB, top 8 peaks) and scores
-  all 24 major/minor keys via Krumhansl-Schmuckler Pearson correlation over a
-  30-second rolling window.
+  12-bin chroma from FFT peaks (70–1800 Hz, ≥ −55 dB, top 8 peaks), scores all
+  24 major/minor keys via Krumhansl-Schmuckler Pearson correlation over a
+  30-second rolling window, and exposes `createVisualizerSampler` (11
+  log-spaced bands, 50 Hz–14 kHz, mirrored across 21 bars).
 - `content.js` runs in all matching frames (`document_idle`,
-  `match_origin_as_fallback: true`). It discovers `<audio>`/`<video>` elements
-  in documents and open shadow roots (plus dynamic additions via
-  `MutationObserver`), applies `playbackRate` (0.0625–16) and `preservesPitch`,
-  builds per-element Web Audio graphs (pre-gain analysis) when allowed by CORS,
+  `match_origin_as_fallback: true`). It tracks `<audio>`/`<video>` elements via
+  `WeakRef`s (avoiding full DOM rescans on setting updates), applies
+  `playbackRate` (0.0625–16) and `preservesPitch`, builds per-element Web Audio
+  graphs (pre-gain analysis + fallback visualizer port) when allowed by CORS,
   falls back to native `media.volume` (`[0, 1]`) otherwise, and disables its
-  own bass/gain processing while tab capture is active. It also bridges
-  `speed`/`preservePitch` to `page-speed-control.js` over `window.postMessage`.
+  own bass/gain processing while tab capture is active. It accepts fast-path
+  direct `settings:update` messages from `popup.js` and bridges
+  `speed`/`preservePitch` to `page-speed-control.js` (deferring media-element
+  `ratechange` enforcement once the main-world bridge acknowledges readiness to
+  avoid cross-world ping-pong).
 - `page-speed-control.js` runs in the `MAIN` world at `document_start`
   (`all_frames: true`, `match_origin_as_fallback: true`). It patches
   `HTMLMediaElement.prototype.play`, `AudioContext.prototype.createBufferSource`,
   and `AudioBufferSourceNode.prototype.start` to control detached media
-  elements and Web Audio buffer sources. Buffer sources shift pitch when speed
-  changes because Web Audio has no `preservesPitch`.
-- `popup.html` / `popup.css` / `popup.js` persist audio and UI settings in
-  `chrome.storage.local` (coalescing/serializing audio writes), inject
-  `key-analysis.js`, `content.js`, and `page-speed-control.js` into the active
-  tab's frames on open (falling back when site access is restricted), and start
-  or manage tab capture.
+  elements and Web Audio buffer sources. `baseRate` is captured once at
+  `start()` (never recomputed from stale `playbackRate.value`), and updates
+  cancel prior automation before `setTargetAtTime`. Buffer sources shift pitch
+  when speed changes because Web Audio has no `preservesPitch`.
+- `popup.html` / `popup.css` / `popup.js` send direct live `settings:update`
+  messages for instant response while debouncing `chrome.storage.local` writes
+  (flushing immediately on release, blur, commit, reset, and `pagehide`),
+  connect directly to the `"visualizer"` port (offscreen primary, content
+  fallback), inject `key-analysis.js`, `content.js`, and `page-speed-control.js`
+  into the active tab's frames on open, and start or manage tab capture.
 
 ## Popup controls
 

@@ -94,5 +94,93 @@
     return best ? `${NOTE_NAMES[best.tonic]} ${best.mode}` : null;
   }
 
-  globalThis.__asherAudioKeyAnalysis = { readChroma, estimateKey };
+  const VISUALIZER_BAR_COUNT = 21;
+  const VISUALIZER_BAND_COUNT = 11;
+  const VISUALIZER_MIN_FREQ = 50;
+  const VISUALIZER_MAX_FREQ = 14000;
+  const ZERO_BARS = Array(VISUALIZER_BAR_COUNT).fill(0);
+
+  function createVisualizerSampler(analyser, sampleRate) {
+    const bins = new Uint8Array(analyser.frequencyBinCount);
+    const maxFreq = Math.min(VISUALIZER_MAX_FREQ, sampleRate / 2);
+    const nyquistRatio = analyser.fftSize / sampleRate;
+    const bandRanges = [];
+    for (let i = 0; i < VISUALIZER_BAND_COUNT; i += 1) {
+      const fLow = VISUALIZER_MIN_FREQ * ((maxFreq / VISUALIZER_MIN_FREQ) ** (i / VISUALIZER_BAND_COUNT));
+      const fHigh = VISUALIZER_MIN_FREQ * ((maxFreq / VISUALIZER_MIN_FREQ) ** ((i + 1) / VISUALIZER_BAND_COUNT));
+      bandRanges.push({
+        start: fLow * nyquistRatio,
+        end: fHigh * nyquistRatio
+      });
+    }
+    const smoothed = new Float32Array(VISUALIZER_BAND_COUNT);
+    const bars = Array(VISUALIZER_BAR_COUNT).fill(0);
+
+    function sample(audible) {
+      let hasEnergy = false;
+      if (audible) {
+        analyser.getByteFrequencyData(bins);
+      }
+
+      for (let i = 0; i < VISUALIZER_BAND_COUNT; i += 1) {
+        let target = 0;
+        if (audible) {
+          const { start, end } = bandRanges[i];
+          const maxIndex = bins.length - 1;
+          if (end - start < 1) {
+            const center = Math.min(maxIndex, Math.max(0, (start + end) * 0.5));
+            const lowIdx = Math.floor(center);
+            const highIdx = Math.min(maxIndex, lowIdx + 1);
+            const frac = center - lowIdx;
+            target = (bins[lowIdx] * (1 - frac) + bins[highIdx] * frac) / 255;
+          } else {
+            const lo = Math.max(0, Math.floor(start));
+            const hi = Math.min(maxIndex, Math.ceil(end));
+            let sum = 0;
+            let peak = 0;
+            let count = 0;
+            for (let bin = lo; bin <= hi; bin += 1) {
+              const value = bins[bin];
+              sum += value;
+              if (value > peak) {
+                peak = value;
+              }
+              count += 1;
+            }
+            const avg = count > 0 ? sum / count : 0;
+            target = (0.68 * avg + 0.32 * peak) / 255;
+          }
+          const tilt = 1 + 0.055 * i;
+          target = Math.min(1, target * tilt) ** 1.35;
+        }
+
+        const prev = smoothed[i];
+        const factor = target >= prev ? 0.68 : 0.24;
+        const next = prev + (target - prev) * factor;
+        smoothed[i] = next < 0.004 ? 0 : next;
+        if (smoothed[i] > 0) {
+          hasEnergy = true;
+        }
+      }
+
+      const center = Math.floor(VISUALIZER_BAR_COUNT / 2);
+      bars[center] = Math.round(smoothed[0] * 1000) / 1000;
+      for (let k = 1; k < VISUALIZER_BAND_COUNT; k += 1) {
+        const value = Math.round(smoothed[k] * 1000) / 1000;
+        bars[center - k] = value;
+        bars[center + k] = value;
+      }
+      return { bars, hasEnergy };
+    }
+
+    return { sample };
+  }
+
+  globalThis.__asherAudioKeyAnalysis = {
+    readChroma,
+    estimateKey,
+    createVisualizerSampler,
+    VISUALIZER_BAR_COUNT,
+    ZERO_BARS
+  };
 })();

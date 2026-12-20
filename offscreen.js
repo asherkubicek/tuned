@@ -8,6 +8,8 @@ const DEFAULTS = {
 let settings = { ...DEFAULTS };
 let activeCapture;
 let settingsVersion = 0;
+const visualizerPorts = new Map();
+let visualizerTimer;
 
 function normalizeSettings(storedSettings) {
   return {
@@ -81,17 +83,24 @@ async function startCapture(tabId, streamId, initialSettings) {
     const filter = context.createBiquadFilter();
     const gain = context.createGain();
     const analyser = context.createAnalyser();
+    const visAnalyser = context.createAnalyser();
     const analysisMute = context.createGain();
     filter.type = "lowshelf";
     filter.frequency.value = 120;
     analyser.fftSize = 4096;
     analyser.smoothingTimeConstant = 0.12;
+    visAnalyser.fftSize = 2048;
+    visAnalyser.smoothingTimeConstant = 0.62;
+    visAnalyser.minDecibels = -85;
+    visAnalyser.maxDecibels = -18;
     analysisMute.gain.value = 0;
     source.connect(filter);
     filter.connect(gain);
     gain.connect(context.destination);
     gain.connect(analyser);
+    gain.connect(visAnalyser);
     analyser.connect(analysisMute);
+    visAnalyser.connect(analysisMute);
     analysisMute.connect(context.destination);
 
     const capture = {
@@ -101,10 +110,16 @@ async function startCapture(tabId, streamId, initialSettings) {
       filter,
       gain,
       analyser,
+      visAnalyser,
+      visSampler: globalThis.__asherAudioKeyAnalysis.createVisualizerSampler(
+        visAnalyser,
+        context.sampleRate
+      ),
       samples: new Float32Array(analyser.fftSize),
       spectrum: new Float32Array(analyser.frequencyBinCount),
       history: [],
-      lastReport: 0
+      lastReport: 0,
+      lastAudible: false
     };
     activeCapture = capture;
     const [audioTrack] = stream.getAudioTracks();
@@ -151,6 +166,12 @@ async function stopCapture(tabId) {
   }
 
   activeCapture = undefined;
+  broadcastVisualizerFrame(capture.tabId, {
+    type: "visualizer:frame",
+    active: false,
+    audible: false,
+    bars: globalThis.__asherAudioKeyAnalysis.ZERO_BARS
+  });
   capture.stream.getTracks().forEach((track) => track.stop());
   await capture.context.close().catch((error) => {
     console.error("Could not close the audio processing context:", error);
@@ -168,6 +189,7 @@ function analyzeCapture() {
   const now = Date.now();
   const level = measureLevel(activeCapture);
   const audible = level > 0.003;
+  activeCapture.lastAudible = audible;
   if (audible) {
     const chroma = globalThis.__asherAudioKeyAnalysis.readChroma(activeCapture);
     if (chroma) {
@@ -224,6 +246,71 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       });
     return true;
   }
+});
+
+function broadcastVisualizerFrame(tabId, frame) {
+  for (const [port, subscribedTabId] of visualizerPorts) {
+    if (subscribedTabId !== tabId) {
+      continue;
+    }
+    try {
+      port.postMessage(frame);
+    } catch {
+      visualizerPorts.delete(port);
+    }
+  }
+  if (visualizerPorts.size === 0 && visualizerTimer !== undefined) {
+    clearInterval(visualizerTimer);
+    visualizerTimer = undefined;
+  }
+}
+
+function tickVisualizer() {
+  if (visualizerPorts.size === 0) {
+    clearInterval(visualizerTimer);
+    visualizerTimer = undefined;
+    return;
+  }
+  if (!activeCapture || activeCapture.context.state !== "running") {
+    return;
+  }
+  const hasSubscriber = [...visualizerPorts.values()].includes(activeCapture.tabId);
+  if (!hasSubscriber) {
+    return;
+  }
+  const audible = activeCapture.lastAudible || settings.volume > 0;
+  const { bars, hasEnergy } = activeCapture.visSampler.sample(audible);
+  broadcastVisualizerFrame(activeCapture.tabId, {
+    type: "visualizer:frame",
+    active: true,
+    audible: hasEnergy || activeCapture.lastAudible,
+    bars
+  });
+}
+
+function ensureVisualizerTimer() {
+  if (visualizerTimer === undefined && visualizerPorts.size > 0) {
+    visualizerTimer = setInterval(tickVisualizer, 30);
+  }
+}
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== "visualizer") {
+    return;
+  }
+  port.onMessage.addListener((message) => {
+    if (message && message.type === "visualizer:subscribe" && Number.isInteger(message.tabId)) {
+      visualizerPorts.set(port, message.tabId);
+      ensureVisualizerTimer();
+    }
+  });
+  port.onDisconnect.addListener(() => {
+    visualizerPorts.delete(port);
+    if (visualizerPorts.size === 0 && visualizerTimer !== undefined) {
+      clearInterval(visualizerTimer);
+      visualizerTimer = undefined;
+    }
+  });
 });
 
 setInterval(analyzeCapture, 250);

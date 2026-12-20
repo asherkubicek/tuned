@@ -42,6 +42,8 @@ const scaleIncreaseButton = document.querySelector("#scale-increase");
 const captureToggle = document.querySelector("#capture-toggle");
 const detectedKey = document.querySelector("#detected-key");
 const waveform = document.querySelector(".waveform");
+const waveformBars = waveform ? [...waveform.querySelectorAll(".waveform-bar")] : [];
+const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 const currentSettings = { ...DEFAULTS };
 const DEFAULT_THEME = "dark";
 const DEFAULT_ACCENT = "blue";
@@ -59,13 +61,19 @@ const STORAGE_DEFAULTS = {
 let uiScale = DEFAULT_UI_SCALE;
 let activeTabId;
 let captureActive = false;
-let pendingSettingsSave;
-let pendingSettingsSaveMessage = "Settings saved";
-let settingsSaveTask;
+let visualizerPort;
+let visualizerSource;
+let pendingStoragePatch = {};
+let storageFlushTimer;
+let storageFlushTask;
+let pendingSaveMessage = "";
+let activeDragState;
 
 const SLIDER_MAX = 1000;
 const SLIDER_MIDDLE = SLIDER_MAX / 2;
 const SNAP_TOLERANCE = 1;
+const SNAP_RELEASE_DISTANCE = 14;
+const STORAGE_DEBOUNCE_MS = 180;
 
 function formatNumber(key, value) {
   const numeric = Number(value);
@@ -129,18 +137,41 @@ function positionAtValue(key, value) {
   return Math.round(fraction * SLIDER_MAX);
 }
 
+function updateSliderProgress(control) {
+  const percent = (Number(control.value) / SLIDER_MAX) * 100;
+  control.style.setProperty("--slider-progress", `${percent}%`);
+}
+
+function updateSingleControl(key, value, { updateSlider = true, resizeField = false } = {}) {
+  const normalized = normalizeValue(key, value);
+  currentSettings[key] = normalized;
+  const field = valueFields[key];
+  const nextText = String(normalized);
+  if (field.value !== nextText) {
+    field.value = nextText;
+  }
+  if (resizeField) {
+    resizeValueField(field);
+  }
+  const control = sliders[key];
+  if (updateSlider) {
+    const nextPosition = String(positionAtValue(key, normalized));
+    if (control.value !== nextPosition) {
+      control.value = nextPosition;
+    }
+  }
+  updateSliderProgress(control);
+  const accessibleValue = Math.min(
+    sliderRanges[key].max,
+    Math.max(sliderRanges[key].min, normalized)
+  );
+  control.setAttribute("aria-valuenow", String(accessibleValue));
+  control.setAttribute("aria-valuetext", formatValue(key, normalized));
+}
+
 function displaySettings(settings) {
   for (const key of Object.keys(sliders)) {
-    currentSettings[key] = normalizeValue(key, settings[key]);
-    valueFields[key].value = String(currentSettings[key]);
-    resizeValueField(valueFields[key]);
-    sliders[key].value = String(positionAtValue(key, currentSettings[key]));
-    const accessibleValue = Math.min(
-      sliderRanges[key].max,
-      Math.max(sliderRanges[key].min, currentSettings[key])
-    );
-    sliders[key].setAttribute("aria-valuenow", String(accessibleValue));
-    sliders[key].setAttribute("aria-valuetext", formatValue(key, currentSettings[key]));
+    updateSingleControl(key, settings[key], { updateSlider: true, resizeField: true });
   }
   currentSettings.preservePitch = Boolean(settings.preservePitch);
   preservePitch.checked = currentSettings.preservePitch;
@@ -148,7 +179,10 @@ function displaySettings(settings) {
 
 function resizeValueField(field, extraCharacters = 0) {
   const characters = Math.max(2, field.value.length + extraCharacters);
-  field.style.width = `${characters}ch`;
+  const nextWidth = `${characters}ch`;
+  if (field.style.width !== nextWidth) {
+    field.style.width = nextWidth;
+  }
 }
 
 function settingsSnapshot() {
@@ -200,35 +234,88 @@ function applyUiScale(value) {
   scaleIncreaseButton.disabled = uiScale >= MAX_UI_SCALE;
 }
 
-async function saveSettings(message = "Settings saved") {
-  pendingSettingsSave = settingsSnapshot();
-  pendingSettingsSaveMessage = message;
-  status.textContent = "";
+function sendLiveSettings(patch) {
+  const hasPlayback = "speed" in patch || "preservePitch" in patch;
+  const hasAudio = "bass" in patch || "volume" in patch;
 
-  if (!settingsSaveTask) {
-    settingsSaveTask = (async () => {
-      while (pendingSettingsSave) {
-        const settings = pendingSettingsSave;
-        const saveMessage = pendingSettingsSaveMessage;
-        pendingSettingsSave = undefined;
-        try {
-          await chrome.storage.local.set(settings);
-          if (!pendingSettingsSave) {
-            status.textContent = saveMessage;
-          }
-        } catch (error) {
-          console.error("Could not save audio settings:", error);
-          if (!pendingSettingsSave) {
-            status.textContent = "Could not save settings";
-          }
-        }
-      }
-    })().finally(() => {
-      settingsSaveTask = undefined;
-    });
+  if (activeTabId !== undefined && (hasPlayback || (hasAudio && !captureActive))) {
+    chrome.tabs.sendMessage(activeTabId, {
+      type: "settings:update",
+      settings: patch
+    }).catch(() => {});
   }
-  await settingsSaveTask;
+  if (hasAudio && captureActive) {
+    chrome.runtime.sendMessage({
+      target: "offscreen",
+      type: "settings:update",
+      settings: {
+        ...(Object.hasOwn(patch, "bass") ? { bass: patch.bass } : {}),
+        ...(Object.hasOwn(patch, "volume") ? { volume: patch.volume } : {})
+      }
+    }).catch(() => {});
+  }
 }
+
+function setStatusIfHidden(message) {
+  if (message && status.classList.contains("visually-hidden")) {
+    status.textContent = message;
+  }
+}
+
+function flushStoragePatch() {
+  if (storageFlushTimer !== undefined) {
+    clearTimeout(storageFlushTimer);
+    storageFlushTimer = undefined;
+  }
+  if (storageFlushTask || Object.keys(pendingStoragePatch).length === 0) {
+    return storageFlushTask;
+  }
+
+  storageFlushTask = (async () => {
+    while (Object.keys(pendingStoragePatch).length > 0) {
+      const patch = pendingStoragePatch;
+      const saveMessage = pendingSaveMessage;
+      pendingStoragePatch = {};
+      pendingSaveMessage = "";
+      try {
+        await chrome.storage.local.set(patch);
+        if (Object.keys(pendingStoragePatch).length === 0) {
+          setStatusIfHidden(saveMessage);
+        }
+      } catch (error) {
+        console.error("Could not save audio settings:", error);
+        setStatusIfHidden("Could not save settings");
+      }
+    }
+  })().finally(() => {
+    storageFlushTask = undefined;
+    if (Object.keys(pendingStoragePatch).length > 0) {
+      flushStoragePatch();
+    }
+  });
+  return storageFlushTask;
+}
+
+function saveSettings(patch, message = "Settings saved", { immediate = false } = {}) {
+  sendLiveSettings(patch);
+  Object.assign(pendingStoragePatch, patch);
+  pendingSaveMessage = message;
+
+  if (immediate) {
+    return flushStoragePatch();
+  }
+  if (storageFlushTimer === undefined) {
+    storageFlushTimer = setTimeout(() => {
+      storageFlushTimer = undefined;
+      flushStoragePatch();
+    }, STORAGE_DEBOUNCE_MS);
+  }
+}
+
+window.addEventListener("pagehide", () => {
+  flushStoragePatch();
+  disconnectVisualizer();
+});
 
 function stepControl(key, direction) {
   const range = sliderRanges[key];
@@ -240,56 +327,49 @@ function stepControl(key, direction) {
   ) {
     next = range.defaultValue;
   }
-  currentSettings[key] = next;
-  displaySettings(settingsSnapshot());
-  saveSettings();
+  if (next === current) {
+    return;
+  }
+  updateSingleControl(key, next, { updateSlider: true, resizeField: true });
+  saveSettings({ [key]: next });
 }
 
 function handleSliderInput(key, dragState) {
   const control = sliders[key];
-  let position = Number(control.value);
+  const rawPosition = Number(control.value);
+  let effectivePosition = rawPosition;
 
   if (dragState.active) {
     if (dragState.locked) {
-      position = SLIDER_MIDDLE;
+      if (Math.abs(rawPosition - SLIDER_MIDDLE) > SNAP_RELEASE_DISTANCE) {
+        dragState.locked = false;
+      } else {
+        effectivePosition = SLIDER_MIDDLE;
+      }
     } else {
       const lastPosition = dragState.lastPosition;
       const reachedNeutralFromLeft = lastPosition < SLIDER_MIDDLE
-        && position >= SLIDER_MIDDLE - SNAP_TOLERANCE;
+        && rawPosition >= SLIDER_MIDDLE - SNAP_TOLERANCE;
       const reachedNeutralFromRight = lastPosition > SLIDER_MIDDLE
-        && position <= SLIDER_MIDDLE + SNAP_TOLERANCE;
+        && rawPosition <= SLIDER_MIDDLE + SNAP_TOLERANCE;
       if (reachedNeutralFromLeft || reachedNeutralFromRight) {
         dragState.locked = true;
-        position = SLIDER_MIDDLE;
+        effectivePosition = SLIDER_MIDDLE;
       }
+    }
+    dragState.lastPosition = rawPosition;
+    if (dragState.locked && control.value !== String(SLIDER_MIDDLE)) {
+      control.value = String(SLIDER_MIDDLE);
     }
   }
 
-  const value = valueAtPosition(key, position);
-  currentSettings[key] = value;
-  control.value = String(positionAtValue(key, value));
-  if (dragState.active) {
-    dragState.lastPosition = Number(control.value);
+  const value = valueAtPosition(key, effectivePosition);
+  updateSliderProgress(control);
+  if (value === currentSettings[key]) {
+    return;
   }
-  valueFields[key].value = String(value);
-  const accessibleValue = Math.min(
-    sliderRanges[key].max,
-    Math.max(sliderRanges[key].min, value)
-  );
-  control.setAttribute("aria-valuenow", String(accessibleValue));
-  control.setAttribute("aria-valuetext", formatValue(key, value));
-  saveSettings();
-}
-
-function updateValueControl(key, value) {
-  const control = sliders[key];
-  control.value = String(positionAtValue(key, value));
-  const accessibleValue = Math.min(
-    sliderRanges[key].max,
-    Math.max(sliderRanges[key].min, value)
-  );
-  control.setAttribute("aria-valuenow", String(accessibleValue));
-  control.setAttribute("aria-valuetext", formatValue(key, value));
+  updateSingleControl(key, value, { updateSlider: false, resizeField: false });
+  saveSettings({ [key]: value });
 }
 
 function handleNumberInput(key) {
@@ -303,8 +383,16 @@ function handleNumberInput(key) {
     return;
   }
   currentSettings[key] = value;
-  updateValueControl(key, value);
-  saveSettings();
+  const control = sliders[key];
+  control.value = String(positionAtValue(key, value));
+  updateSliderProgress(control);
+  const accessibleValue = Math.min(
+    sliderRanges[key].max,
+    Math.max(sliderRanges[key].min, value)
+  );
+  control.setAttribute("aria-valuenow", String(accessibleValue));
+  control.setAttribute("aria-valuetext", formatValue(key, value));
+  saveSettings({ [key]: value });
 }
 
 function commitNumber(key) {
@@ -320,12 +408,34 @@ function commitNumber(key) {
   if (value === currentSettings[key]) {
     field.value = String(value);
     resizeValueField(field);
+    flushStoragePatch();
     return;
   }
-  currentSettings[key] = value;
-  displaySettings(settingsSnapshot());
-  saveSettings(value !== entered ? "Value adjusted to the supported range" : "Settings saved");
+  updateSingleControl(key, value, { updateSlider: true, resizeField: true });
+  saveSettings(
+    { [key]: value },
+    value !== entered ? "Value adjusted to the supported range" : "Settings saved",
+    { immediate: true }
+  );
 }
+
+const endActiveDrag = () => {
+  if (!activeDragState) {
+    return;
+  }
+  const { key, state } = activeDragState;
+  activeDragState = undefined;
+  state.active = false;
+  state.locked = false;
+  const snappedPosition = String(positionAtValue(key, currentSettings[key]));
+  if (sliders[key].value !== snappedPosition) {
+    sliders[key].value = snappedPosition;
+  }
+  updateSliderProgress(sliders[key]);
+  flushStoragePatch();
+};
+document.addEventListener("pointerup", endActiveDrag);
+document.addEventListener("pointercancel", endActiveDrag);
 
 for (const [key, control] of Object.entries(sliders)) {
   const dragState = { active: false, lastPosition: SLIDER_MIDDLE, locked: false };
@@ -333,15 +443,11 @@ for (const [key, control] of Object.entries(sliders)) {
     dragState.active = true;
     dragState.lastPosition = Number(control.value);
     dragState.locked = false;
+    activeDragState = { key, state: dragState };
   });
-  const endDrag = () => {
-    dragState.active = false;
-    dragState.locked = false;
-  };
-  document.addEventListener("pointerup", endDrag);
-  document.addEventListener("pointercancel", endDrag);
 
   control.addEventListener("input", () => handleSliderInput(key, dragState));
+  control.addEventListener("change", () => flushStoragePatch());
   control.addEventListener("wheel", (event) => {
     if (event.deltaY === 0) {
       return;
@@ -362,9 +468,9 @@ for (const [key, control] of Object.entries(sliders)) {
     }
   });
   control.addEventListener("dblclick", () => {
-    currentSettings[key] = sliderRanges[key].defaultValue;
-    displaySettings(settingsSnapshot());
-    saveSettings();
+    const defaultValue = sliderRanges[key].defaultValue;
+    updateSingleControl(key, defaultValue, { updateSlider: true, resizeField: true });
+    saveSettings({ [key]: defaultValue }, "Settings saved", { immediate: true });
   });
 
   valueFields[key].addEventListener("focus", (event) => {
@@ -376,6 +482,7 @@ for (const [key, control] of Object.entries(sliders)) {
   });
   valueFields[key].addEventListener("blur", (event) => {
     resizeValueField(event.currentTarget);
+    flushStoragePatch();
   });
   valueFields[key].addEventListener("change", () => commitNumber(key));
   valueFields[key].addEventListener("keydown", (event) => {
@@ -389,12 +496,12 @@ for (const [key, control] of Object.entries(sliders)) {
 
 preservePitch.addEventListener("change", () => {
   currentSettings.preservePitch = preservePitch.checked;
-  saveSettings();
+  saveSettings({ preservePitch: currentSettings.preservePitch }, "Settings saved", { immediate: true });
 });
 
 resetButton.addEventListener("click", () => {
   displaySettings(DEFAULTS);
-  saveSettings("Reset to defaults");
+  saveSettings({ ...DEFAULTS }, "Reset to defaults", { immediate: true });
 });
 
 applyTheme(DEFAULT_THEME);
@@ -481,6 +588,90 @@ chrome.storage.local.get(STORAGE_DEFAULTS).then(async (storedSettings) => {
   status.textContent = "Could not load settings";
 });
 
+function clearLiveWaveform() {
+  if (!waveform) {
+    return;
+  }
+  delete waveform.dataset.live;
+  for (const bar of waveformBars) {
+    bar.style.transform = "";
+  }
+}
+
+function renderLiveWaveform(bars) {
+  if (!waveform || reducedMotionQuery.matches || !Array.isArray(bars)) {
+    return;
+  }
+  waveform.dataset.live = "true";
+  const count = Math.min(waveformBars.length, bars.length);
+  for (let i = 0; i < count; i += 1) {
+    const level = Math.min(1, Math.max(0, Number(bars[i]) || 0));
+    const scale = 0.14 + level * 0.92;
+    waveformBars[i].style.transform = `scaleY(${scale.toFixed(3)})`;
+  }
+}
+
+function disconnectVisualizer() {
+  if (visualizerPort) {
+    try {
+      visualizerPort.disconnect();
+    } catch {}
+    visualizerPort = undefined;
+  }
+  visualizerSource = undefined;
+  clearLiveWaveform();
+}
+
+function connectVisualizer(source) {
+  if (activeTabId === undefined || reducedMotionQuery.matches) {
+    return;
+  }
+  if (visualizerPort && visualizerSource === source) {
+    return;
+  }
+  disconnectVisualizer();
+  let port;
+  try {
+    port = source === "offscreen"
+      ? chrome.runtime.connect({ name: "visualizer" })
+      : chrome.tabs.connect(activeTabId, { name: "visualizer" });
+  } catch {
+    return;
+  }
+  visualizerPort = port;
+  visualizerSource = source;
+  port.onMessage.addListener((message) => {
+    if (port !== visualizerPort || !message || message.type !== "visualizer:frame") {
+      return;
+    }
+    if (!message.active) {
+      clearLiveWaveform();
+      return;
+    }
+    renderLiveWaveform(message.bars);
+  });
+  port.onDisconnect.addListener(() => {
+    if (port === visualizerPort) {
+      visualizerPort = undefined;
+      visualizerSource = undefined;
+      clearLiveWaveform();
+    }
+  });
+  if (source === "offscreen") {
+    try {
+      port.postMessage({ type: "visualizer:subscribe", tabId: activeTabId });
+    } catch {
+      disconnectVisualizer();
+    }
+  }
+}
+
+reducedMotionQuery.addEventListener("change", () => {
+  if (reducedMotionQuery.matches) {
+    clearLiveWaveform();
+  }
+});
+
 function setWaveformState(state) {
   if (waveform) {
     waveform.dataset.state = state;
@@ -559,6 +750,7 @@ async function startTabCapture() {
   await setPageCaptureMode(true);
   captureActive = true;
   updateCaptureButton();
+  connectVisualizer("offscreen");
   status.textContent = "";
   status.classList.add("visually-hidden");
   detectedKey.removeAttribute("title");
@@ -580,6 +772,7 @@ async function stopTabCapture() {
   }
   captureActive = false;
   updateCaptureButton();
+  connectVisualizer("content");
   showAnalysis(null);
 }
 
@@ -635,6 +828,7 @@ async function loadAnalysis() {
       captureActive = false;
       updateCaptureButton("Retry listening");
       showCaptureError(error);
+      connectVisualizer("content");
       const analysis = await chrome.runtime.sendMessage({
         type: "analysis:get",
         tabId: activeTabId
@@ -667,6 +861,7 @@ chrome.runtime.onMessage.addListener((message) => {
     } else {
       captureActive = false;
       updateCaptureButton();
+      connectVisualizer("content");
       showAnalysis(message.analysis);
     }
   }

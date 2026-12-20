@@ -6,8 +6,11 @@
   --accent-hue: 216;
   --accent-saturation: 100%;
   --theme-saturation: 32%;
-  --accent-color: hsl(var(--accent-hue) var(--accent-saturation) 74%);
-  --accent-text-color: hsl(var(--accent-hue) var(--accent-saturation) 82%);
+  --accent-lightness: 74%;
+  --accent-text-lightness: 82%;
+  --accent-color: hsl(var(--accent-hue) var(--accent-saturation) var(--accent-lightness));
+  --accent-text-color: hsl(var(--accent-hue) var(--accent-saturation) var(--accent-text-lightness));
+  --accent-on-color: #101419;
   --surface-color: hsl(var(--accent-hue) var(--theme-saturation) 10%);
   --text-color: hsl(var(--accent-hue) var(--theme-saturation) 96%);
   --muted-color: hsl(var(--accent-hue) var(--theme-saturation) 76%);
@@ -18,6 +21,8 @@
   --button-color: hsl(var(--accent-hue) var(--theme-saturation) 24% / 0.95);
   --button-hover-color: hsl(var(--accent-hue) var(--theme-saturation) 31% / 0.98);
   --button-border-color: color-mix(in srgb, var(--accent-color) 55%, transparent);
+  --slider-track-color: hsl(var(--accent-hue) var(--theme-saturation) 25%);
+  --slider-thumb-ring: hsl(var(--accent-hue) var(--theme-saturation) 10% / 0.65);
   --focus-color: var(--accent-text-color);
   --brand-color: hsl(var(--accent-hue) var(--accent-saturation) 80%);
   --theme-toggle-color: hsl(var(--accent-hue) var(--theme-saturation) 96%);
@@ -26,18 +31,21 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
+  --accent-lightness: 46%;
+  --accent-text-lightness: 36%;
+  --accent-on-color: #ffffff;
   --surface-color: hsl(var(--accent-hue) var(--theme-saturation) 97%);
   --text-color: hsl(var(--accent-hue) var(--theme-saturation) 16%);
   --muted-color: hsl(var(--accent-hue) var(--theme-saturation) 38%);
-  --accent-color: hsl(var(--accent-hue) var(--accent-saturation) 48%);
-  --accent-text-color: hsl(var(--accent-hue) var(--accent-saturation) 38%);
   --panel-color: hsl(var(--accent-hue) var(--theme-saturation) 92%);
   --panel-border-color: color-mix(in srgb, var(--accent-color) 25%, white);
   --input-color: hsl(var(--accent-hue) var(--theme-saturation) 96%);
-  --input-border-color: color-mix(in srgb, var(--accent-color) 48%, white);
+  --input-border-color: color-mix(in srgb, var(--accent-color) 45%, white);
   --button-color: hsl(var(--accent-hue) var(--theme-saturation) 92%);
   --button-hover-color: hsl(var(--accent-hue) var(--theme-saturation) 87%);
-  --button-border-color: color-mix(in srgb, var(--accent-color) 40%, white);
+  --button-border-color: color-mix(in srgb, var(--accent-color) 38%, white);
+  --slider-track-color: color-mix(in srgb, var(--accent-color) 16%, #e3e7ed);
+  --slider-thumb-ring: #ffffff;
   --focus-color: var(--accent-color);
   --brand-color: var(--accent-text-color);
   --theme-toggle-color: hsl(var(--accent-hue) var(--theme-saturation) 16%);
@@ -46,32 +54,80 @@
 
 :root[data-accent="red"] {
   --accent-hue: 0;
+  --accent-saturation: 86%;
+}
+
+:root[data-theme="light"][data-accent="red"] {
+  --accent-saturation: 78%;
+  --accent-lightness: 48%;
+  --accent-text-lightness: 38%;
 }
 
 :root[data-accent="orange"] {
-  --accent-hue: 28;
+  --accent-hue: 26;
+  --accent-saturation: 92%;
+}
+
+:root[data-theme="light"][data-accent="orange"] {
+  --accent-saturation: 88%;
+  --accent-lightness: 46%;
+  --accent-text-lightness: 34%;
 }
 
 :root[data-accent="yellow"] {
-  --accent-hue: 48;
+  --accent-hue: 45;
+  --accent-saturation: 92%;
+}
+
+:root[data-theme="light"][data-accent="yellow"] {
+  --accent-saturation: 88%;
+  --accent-lightness: 44%;
+  --accent-text-lightness: 30%;
 }
 
 :root[data-accent="green"] {
-  --accent-hue: 140;
+  --accent-hue: 142;
+  --accent-saturation: 66%;
+}
+
+:root[data-theme="light"][data-accent="green"] {
+  --accent-saturation: 64%;
+  --accent-lightness: 36%;
+  --accent-text-lightness: 27%;
 }
 
 :root[data-accent="cyan"] {
-  --accent-hue: 185;
+  --accent-hue: 188;
+  --accent-saturation: 80%;
+}
+
+:root[data-theme="light"][data-accent="cyan"] {
+  --accent-saturation: 78%;
+  --accent-lightness: 36%;
+  --accent-text-lightness: 27%;
 }
 
 :root[data-accent="purple"] {
   --accent-hue: 270;
+  --accent-saturation: 82%;
+}
+
+:root[data-theme="light"][data-accent="purple"] {
+  --accent-saturation: 72%;
+  --accent-lightness: 52%;
+  --accent-text-lightness: 40%;
 }
 
 :root[data-accent="monochrome"] {
   --accent-hue: 0;
   --accent-saturation: 0%;
   --theme-saturation: 0%;
+}
+
+:root[data-theme="light"][data-accent="monochrome"] {
+  --accent-lightness: 36%;
+  --accent-text-lightness: 26%;
+  --slider-track-color: #dde1e7;
 }
 
 body {
@@ -156,13 +212,27 @@ main {
   transition: opacity 200ms ease;
 }
 
-.waveform[data-state="listening"] .waveform-bar {
+.waveform[data-live="true"] .waveform-bar {
+  height: 82%;
+  opacity: 0.96;
+  animation: none;
+  transform: scaleY(0.14);
+  transition: opacity 160ms ease;
+  will-change: transform;
+}
+
+.waveform[data-live="true"][data-state="listening"] .waveform-bar,
+.waveform[data-live="true"][data-state="active"] .waveform-bar {
+  animation: none;
+}
+
+.waveform:not([data-live="true"])[data-state="listening"] .waveform-bar {
   opacity: 0.88;
   animation: waveform-breathe 2.2s ease-in-out infinite;
   animation-delay: var(--bar-delay, 0ms);
 }
 
-.waveform[data-state="active"] .waveform-bar {
+.waveform:not([data-live="true"])[data-state="active"] .waveform-bar {
   opacity: 1;
   animation: waveform-pulse 1.05s ease-in-out infinite;
   animation-delay: var(--bar-delay, 0ms);
@@ -390,8 +460,40 @@ input[type="range"] {
   width: 100%;
   height: 16px;
   margin: 0;
-  accent-color: var(--accent-color);
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
   cursor: pointer;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--accent-color) 0%,
+    var(--accent-color) var(--slider-progress, 50%),
+    var(--slider-track-color) var(--slider-progress, 50%),
+    var(--slider-track-color) 100%
+  );
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  width: 14px;
+  height: 14px;
+  margin-top: -4px;
+  border: 1.5px solid var(--slider-thumb-ring);
+  border-radius: 50%;
+  appearance: none;
+  -webkit-appearance: none;
+  background: var(--accent-color);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+  transition: transform 90ms ease;
+}
+
+input[type="range"]:hover::-webkit-slider-thumb,
+input[type="range"]:active::-webkit-slider-thumb {
+  transform: scale(1.08);
 }
 
 .checkbox-control {
@@ -405,10 +507,35 @@ input[type="range"] {
 }
 
 .checkbox-control input {
+  position: relative;
+  box-sizing: border-box;
   width: 14px;
   height: 14px;
   margin: 0;
-  accent-color: var(--accent-color);
+  border: 1.5px solid var(--button-border-color);
+  border-radius: 3.5px;
+  appearance: none;
+  -webkit-appearance: none;
+  background: var(--input-color);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.checkbox-control input:checked {
+  border-color: var(--accent-color);
+  background: var(--accent-color);
+}
+
+.checkbox-control input:checked::after {
+  content: "";
+  position: absolute;
+  left: 3.5px;
+  top: 0.5px;
+  width: 3.5px;
+  height: 7px;
+  border: solid var(--accent-on-color);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
 }
 
 .footer-controls {
@@ -586,8 +713,9 @@ input:focus-visible {
     animation: brand-bounce-subtle 180ms ease both;
   }
 
-  .waveform[data-state="listening"] .waveform-bar,
-  .waveform[data-state="active"] .waveform-bar {
+  .waveform .waveform-bar,
+  .waveform:not([data-live="true"])[data-state="listening"] .waveform-bar,
+  .waveform:not([data-live="true"])[data-state="active"] .waveform-bar {
     animation: none;
   }
 }

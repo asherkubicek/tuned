@@ -16,14 +16,52 @@ const graphs = new WeakMap();
 const graphFailures = new WeakSet();
 const failedSources = new WeakMap();
 const watchedMedia = new WeakSet();
+const mediaToRef = new WeakMap();
+const mediaRefs = new Set();
 const nativeOnlyMedia = new WeakSet();
 const fallbackVolumes = new WeakMap();
 const activeMedia = new Set();
+const dirtySettings = new Set();
+const visualizerPorts = new Set();
+let visualizerTimer;
 let tabCaptureActive = false;
+let pageSpeedBridgeActive = false;
 let settings = { ...DEFAULTS };
 let settingsLoaded = false;
 let lastAnalysisReport = 0;
 let hasReportedActive = false;
+
+function clampSpeed(value) {
+  return Math.min(16, Math.max(0.0625, Number(value) || 1));
+}
+
+function clampBass(value) {
+  return Math.min(40, Math.max(-40, Number(value) || 0));
+}
+
+function clampVolume(value) {
+  return Math.min(1000, Math.max(0, Number(value) || 0));
+}
+
+function registerMediaRef(media) {
+  let ref = mediaToRef.get(media);
+  if (!ref) {
+    ref = new WeakRef(media);
+    mediaToRef.set(media, ref);
+  }
+  mediaRefs.add(ref);
+}
+
+function forEachTrackedMedia(callback) {
+  for (const ref of mediaRefs) {
+    const media = ref.deref();
+    if (!media) {
+      mediaRefs.delete(ref);
+      continue;
+    }
+    callback(media);
+  }
+}
 
 function publishPageSpeedSettings() {
   if (!settingsLoaded) {
@@ -40,32 +78,49 @@ function publishPageSpeedSettings() {
 window.addEventListener("message", (event) => {
   const message = event.data;
   if (
-    event.source === window
-    && message
-    && message.source === "__asherAudioPageSpeedBridge"
-    && message.type === "settings:request"
+    event.source !== window
+    || !message
+    || message.source !== "__asherAudioPageSpeedBridge"
   ) {
-    publishPageSpeedSettings();
+    return;
+  }
+  if (message.type === "settings:request" || message.type === "bridge:ready") {
+    pageSpeedBridgeActive = true;
+    if (message.type === "settings:request") {
+      publishPageSpeedSettings();
+    }
   }
 });
 
-function applyPlaybackSettings(media) {
+function applyPlaybackSettings(media, force = false) {
+  if (!force && pageSpeedBridgeActive) {
+    return;
+  }
+  const desiredRate = clampSpeed(settings.speed);
   try {
-    media.playbackRate = Math.min(16, Math.max(0.0625, Number(settings.speed) || 1));
+    if (Math.abs(media.playbackRate - desiredRate) > 0.001) {
+      media.playbackRate = desiredRate;
+    }
   } catch (error) {
     console.error("Could not set media playback speed:", error);
   }
-  try {
-    media.preservesPitch = Boolean(settings.preservePitch);
-  } catch (error) {
-    console.error("Could not set media pitch preservation:", error);
+  const desiredPreservePitch = Boolean(settings.preservePitch);
+  if ("preservesPitch" in media && media.preservesPitch !== desiredPreservePitch) {
+    try {
+      media.preservesPitch = desiredPreservePitch;
+    } catch (error) {
+      console.error("Could not set media pitch preservation:", error);
+    }
   }
 }
 
 function enforcePlaybackRate(media) {
-  const desiredRate = Math.min(16, Math.max(0.0625, Number(settings.speed) || 1));
+  if (pageSpeedBridgeActive) {
+    return;
+  }
+  const desiredRate = clampSpeed(settings.speed);
   if (Math.abs(media.playbackRate - desiredRate) > 0.001) {
-    applyPlaybackSettings(media);
+    applyPlaybackSettings(media, true);
   }
 }
 
@@ -90,8 +145,12 @@ function applyFallbackVolume(media) {
   if (!fallbackVolumes.has(media)) {
     fallbackVolumes.set(media, media.volume);
   }
+  const targetVolume = Math.min(1, Math.max(0, settings.volume / 100));
+  if (Math.abs(media.volume - targetVolume) <= 0.001) {
+    return;
+  }
   try {
-    media.volume = Math.min(1, Math.max(0, settings.volume / 100));
+    media.volume = targetVolume;
   } catch (error) {
     console.error("Could not set native media volume:", error);
   }
@@ -146,6 +205,7 @@ function watchMediaSource(media) {
 }
 
 function attachMedia(media) {
+  registerMediaRef(media);
   applyPlaybackSettings(media);
   watchMediaSource(media);
   const existingGraph = graphs.get(media);
@@ -178,17 +238,24 @@ function attachMedia(media) {
     const filter = context.createBiquadFilter();
     const gain = context.createGain();
     const analyser = context.createAnalyser();
+    const visAnalyser = context.createAnalyser();
     const analysisMute = context.createGain();
     filter.type = "lowshelf";
     filter.frequency.value = 120;
     analyser.fftSize = 4096;
     analyser.smoothingTimeConstant = 0.12;
+    visAnalyser.fftSize = 2048;
+    visAnalyser.smoothingTimeConstant = 0.62;
+    visAnalyser.minDecibels = -85;
+    visAnalyser.maxDecibels = -18;
     analysisMute.gain.value = 0;
     source.connect(filter);
     filter.connect(gain);
     gain.connect(context.destination);
     filter.connect(analyser);
+    filter.connect(visAnalyser);
     analyser.connect(analysisMute);
+    visAnalyser.connect(analysisMute);
     analysisMute.connect(context.destination);
 
     const graph = {
@@ -196,6 +263,11 @@ function attachMedia(media) {
       filter,
       gain,
       analyser,
+      visAnalyser,
+      visSampler: globalThis.__asherAudioKeyAnalysis.createVisualizerSampler(
+        visAnalyser,
+        context.sampleRate
+      ),
       samples: new Float32Array(analyser.fftSize),
       spectrum: new Float32Array(analyser.frequencyBinCount),
       history: []
@@ -318,15 +390,165 @@ function analyzeMedia() {
   });
 }
 
+function applySettingsUpdate(partial, fromStorage = false) {
+  let playbackChanged = false;
+  let audioChanged = false;
+
+  if ("speed" in partial && (!fromStorage || !dirtySettings.has("speed"))) {
+    const nextSpeed = clampSpeed(partial.speed);
+    if (nextSpeed !== settings.speed) {
+      settings.speed = nextSpeed;
+      playbackChanged = true;
+    }
+    if (!fromStorage) {
+      dirtySettings.add("speed");
+    }
+  }
+  if ("preservePitch" in partial && (!fromStorage || !dirtySettings.has("preservePitch"))) {
+    const nextPreservePitch = Boolean(partial.preservePitch);
+    if (nextPreservePitch !== settings.preservePitch) {
+      settings.preservePitch = nextPreservePitch;
+      playbackChanged = true;
+    }
+    if (!fromStorage) {
+      dirtySettings.add("preservePitch");
+    }
+  }
+  if ("bass" in partial && (!fromStorage || !dirtySettings.has("bass"))) {
+    const nextBass = clampBass(partial.bass);
+    if (nextBass !== settings.bass) {
+      settings.bass = nextBass;
+      audioChanged = true;
+    }
+    if (!fromStorage) {
+      dirtySettings.add("bass");
+    }
+  }
+  if ("volume" in partial && (!fromStorage || !dirtySettings.has("volume"))) {
+    const nextVolume = clampVolume(partial.volume);
+    if (nextVolume !== settings.volume) {
+      settings.volume = nextVolume;
+      audioChanged = true;
+    }
+    if (!fromStorage) {
+      dirtySettings.add("volume");
+    }
+  }
+
+  if (fromStorage) {
+    for (const key of Object.keys(partial)) {
+      dirtySettings.delete(key);
+    }
+  }
+
+  if (playbackChanged) {
+    publishPageSpeedSettings();
+    if (!pageSpeedBridgeActive) {
+      forEachTrackedMedia((media) => applyPlaybackSettings(media, true));
+    }
+  }
+
+  if (audioChanged) {
+    forEachTrackedMedia((media) => {
+      const existingGraph = graphs.get(media);
+      if (existingGraph) {
+        applyGraphSettings(existingGraph);
+      } else if (!tabCaptureActive) {
+        applyFallbackVolume(media);
+      }
+    });
+  }
+}
+
+function stopVisualizerTimer() {
+  if (visualizerTimer !== undefined) {
+    clearInterval(visualizerTimer);
+    visualizerTimer = undefined;
+  }
+}
+
+function broadcastVisualizerFrame(frame) {
+  for (const port of visualizerPorts) {
+    try {
+      port.postMessage(frame);
+    } catch {
+      visualizerPorts.delete(port);
+    }
+  }
+  if (visualizerPorts.size === 0) {
+    stopVisualizerTimer();
+  }
+}
+
+function tickVisualizer() {
+  if (visualizerPorts.size === 0 || tabCaptureActive) {
+    stopVisualizerTimer();
+    return;
+  }
+  let targetGraph = null;
+  for (const media of activeMedia) {
+    if (media.paused || media.ended || !media.isConnected) {
+      activeMedia.delete(media);
+      continue;
+    }
+    const graph = graphs.get(media);
+    if (graph && graph.context.state === "running") {
+      targetGraph = graph;
+      break;
+    }
+  }
+  if (!targetGraph) {
+    return;
+  }
+  const { bars, hasEnergy } = targetGraph.visSampler.sample(true);
+  broadcastVisualizerFrame({
+    type: "visualizer:frame",
+    active: true,
+    audible: hasEnergy,
+    bars
+  });
+}
+
+function ensureVisualizerTimer() {
+  if (visualizerTimer === undefined && visualizerPorts.size > 0 && !tabCaptureActive) {
+    visualizerTimer = setInterval(tickVisualizer, 30);
+  }
+}
+
+chrome.runtime.onMessage.addListener((message) => {
+  if (message && message.type === "settings:update" && message.settings) {
+    settingsLoaded = true;
+    applySettingsUpdate(message.settings, false);
+  }
+});
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== "visualizer") {
+    return;
+  }
+  visualizerPorts.add(port);
+  ensureVisualizerTimer();
+  port.onDisconnect.addListener(() => {
+    visualizerPorts.delete(port);
+    if (visualizerPorts.size === 0) {
+      stopVisualizerTimer();
+    }
+  });
+});
+
 chrome.storage.local.get(DEFAULTS).then((storedSettings) => {
-  settings = {
-    ...DEFAULTS,
-    ...storedSettings,
-    speed: Math.min(16, Math.max(0.0625, Number(storedSettings.speed) || 1)),
-    preservePitch: Boolean(storedSettings.preservePitch),
-    bass: Math.min(40, Math.max(-40, Number(storedSettings.bass) || 0)),
-    volume: Math.min(1000, Math.max(0, Number(storedSettings.volume) || 0))
-  };
+  if (!dirtySettings.has("speed")) {
+    settings.speed = clampSpeed(storedSettings.speed);
+  }
+  if (!dirtySettings.has("preservePitch")) {
+    settings.preservePitch = Boolean(storedSettings.preservePitch);
+  }
+  if (!dirtySettings.has("bass")) {
+    settings.bass = clampBass(storedSettings.bass);
+  }
+  if (!dirtySettings.has("volume")) {
+    settings.volume = clampVolume(storedSettings.volume);
+  }
   settingsLoaded = true;
   publishPageSpeedSettings();
   scan(document);
@@ -341,28 +563,17 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== "local") {
     return;
   }
-
-  let pageSpeedSettingsChanged = false;
+  const patch = {};
+  let hasRelevant = false;
   for (const key of Object.keys(DEFAULTS)) {
     if (changes[key]) {
-      const value = changes[key].newValue ?? DEFAULTS[key];
-      if (key === "speed") {
-        settings.speed = Math.min(16, Math.max(0.0625, Number(value) || 1));
-        pageSpeedSettingsChanged = true;
-      } else if (key === "bass") {
-        settings.bass = Math.min(40, Math.max(-40, Number(value) || 0));
-      } else if (key === "volume") {
-        settings.volume = Math.min(1000, Math.max(0, Number(value) || 0));
-      } else {
-        settings.preservePitch = Boolean(value);
-        pageSpeedSettingsChanged = true;
-      }
+      patch[key] = changes[key].newValue ?? DEFAULTS[key];
+      hasRelevant = true;
     }
   }
-  if (pageSpeedSettingsChanged) {
-    publishPageSpeedSettings();
+  if (hasRelevant) {
+    applySettingsUpdate(patch, true);
   }
-  scan(document);
 });
 
 const observedRoots = new WeakSet();
@@ -393,8 +604,33 @@ function observeRoot(root) {
 }
 
 function setTabCaptureActive(active) {
-  tabCaptureActive = Boolean(active);
-  scan(document);
+  const nextActive = Boolean(active);
+  if (nextActive === tabCaptureActive) {
+    return;
+  }
+  tabCaptureActive = nextActive;
+  if (tabCaptureActive) {
+    stopVisualizerTimer();
+    broadcastVisualizerFrame({
+      type: "visualizer:frame",
+      active: false,
+      audible: false,
+      bars: globalThis.__asherAudioKeyAnalysis.ZERO_BARS
+    });
+  } else {
+    ensureVisualizerTimer();
+  }
+  forEachTrackedMedia((media) => {
+    const existingGraph = graphs.get(media);
+    if (existingGraph) {
+      applyGraphSettings(existingGraph);
+    }
+    if (tabCaptureActive) {
+      restoreFallbackVolume(media);
+    } else if (!existingGraph) {
+      applyFallbackVolume(media);
+    }
+  });
 }
 
 globalThis.__asherAudioSetTabCaptureActive = setTabCaptureActive;
