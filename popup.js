@@ -103,7 +103,7 @@ const currentSettings = {
 
 const DEFAULT_THEME = "dark";
 const DEFAULT_ACCENT = "blue";
-const ACCENT_PRESETS = ["blue", "red", "orange", "yellow", "green", "cyan", "purple", "monochrome"];
+const ACCENT_PRESETS = ["red", "orange", "yellow", "green", "cyan", "blue", "purple", "monochrome"];
 const DEFAULT_UI_SCALE = 1;
 const MIN_UI_SCALE = 0.75;
 const MAX_UI_SCALE = 1.5;
