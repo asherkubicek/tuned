@@ -33,13 +33,13 @@ Chromium browsers like Brave).
   Electronic), and two saveable slots (**Custom 1** and **Custom 2**) that
   remember your edits when selected. Double-click any EQ slider to reset that
   band to `0 dB`, or click **Back** to return.
-- **Key finder (off by default):** Next to the spectrum viewer, click
-  **Listen to tab** to start key detection and whole-tab audio capture. It
-  stays off until you turn it on (so there's no tab-sharing notice when you
-  just open the popup).
-- **Active indicator dot:** A small red dot appears on the toolbar icon
-  whenever any audio setting (speed, preserve pitch, volume, bass, or EQ) is
-  changed from its default, and disappears when everything is reset.
+- **Key finder (off by default):** Next to the mini EQ, click **Listen to tab**
+  to start key detection and whole-tab audio capture. It stays off until you
+  turn it on (so there's no tab-sharing notice when you just open the popup).
+- **Helpful status cues:** A small red dot appears on the toolbar icon whenever
+  any audio setting (speed, preserve pitch, volume, bass, or EQ) is changed
+  from its default, and disappears when everything is reset. If **Bass** is not
+  `0 dB`, the EQ screen shows a small note reminding you it's active.
 - **Simple settings menu:** Click the **gear icon** in the bottom-left corner
   to pick your accent color (8 choices), resize the popup (75%–150%), or switch
   between **Dark** and **Light** mode — all in one clean menu. Your look
@@ -77,7 +77,8 @@ testing.
 
 - `manifest.json` — extension setup and permissions
 - `popup.html`, `popup.css`, `popup.js` — the popup menu, themes, and controls
-- `background.js` — manages tab capture and shares key results
+- `background.js` — manages tab capture, shares key results, and updates the
+  active dot on the icon
 - `offscreen.html`, `offscreen.js` — processes tab audio and reports detected
   keys
 - `key-analysis.js` — detects the musical key and provides audio analysis
@@ -86,6 +87,7 @@ testing.
 - `page-speed-control.js` — helps control speed on sites that hide their audio
   elements or use Web Audio
 - `tests/page-speed-control.test.cjs` — basic automated checks
+- `docs/` — README banner and screenshots
 
 ## Quick checks
 
