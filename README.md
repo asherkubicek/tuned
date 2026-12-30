@@ -48,11 +48,11 @@ Chromium browsers like Brave).
 ## How to install it
 
 1. Download this repo from GitHub (**Code → Download ZIP**) and unzip it — or
-   clone it with `git clone https://github.com/asherkubicek/asher-audio.git`.
+   clone it with `git clone https://github.com/asherkubicek/tuned.git`.
 2. Open `chrome://extensions` in Chrome 116 or newer (or `brave://extensions`
    in Brave).
 3. Turn on **Developer mode** (top-right switch).
-4. Click **Load unpacked** and choose the unzipped `asher-audio` folder (the
+4. Click **Load unpacked** and choose the unzipped `tuned` folder (the
    one with `manifest.json`).
 5. Play audio in a tab and click the Tuned icon in your toolbar to start.
 
