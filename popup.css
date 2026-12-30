@@ -181,164 +181,83 @@ main {
   white-space: nowrap;
 }
 
-.waveform {
+.mini-eq {
   position: relative;
-  display: flex;
+  display: grid;
   flex: 1;
   width: 100%;
-  min-height: 32px;
+  min-height: 36px;
   box-sizing: border-box;
-  align-items: flex-end;
-  justify-content: space-between;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  align-items: stretch;
   gap: 2px;
   margin: 0;
-  padding: 5px 6px 4px;
+  padding: 6px 8px;
   border: 1px solid var(--panel-border-color);
   border-radius: 9px;
   background: var(--panel-color);
   color: inherit;
   font: inherit;
-  text-align: left;
   appearance: none;
   -webkit-appearance: none;
-  overflow: hidden;
   cursor: pointer;
   transition: border-color 140ms ease;
 }
 
-.waveform:hover {
+.mini-eq:hover {
   border-color: var(--accent-color);
 }
 
-.waveform::before {
+.mini-eq::before {
   content: "";
   position: absolute;
-  inset-inline: 5px;
-  bottom: 4px;
+  inset-inline: 8px;
+  top: 50%;
   height: 1px;
-  background: color-mix(in srgb, var(--accent-color) 26%, transparent);
+  transform: translateY(-50%);
+  background: color-mix(in srgb, var(--accent-color) 28%, transparent);
   pointer-events: none;
 }
 
-.eq-active-badge[hidden] {
-  display: none;
-}
-
-.eq-active-badge {
-  position: absolute;
-  top: 3px;
-  right: 4px;
-  z-index: 2;
-  padding: 1.5px 4px;
-  border: 1px solid color-mix(in srgb, var(--accent-color) 36%, transparent);
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--panel-color) 90%, transparent);
-  color: var(--accent-text-color);
-  font-size: 7.5px;
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: 0.03em;
-  white-space: nowrap;
-  pointer-events: none;
-}
-
-.waveform-bar {
+.mini-eq-band {
   position: relative;
-  flex: 1;
-  min-width: 2px;
-  height: var(--bar-height, 40%);
-  border-radius: 2px 2px 0.5px 0.5px;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  min-width: 0;
+  pointer-events: none;
+}
+
+.mini-eq-track {
+  position: relative;
+  width: 2px;
+  height: 100%;
+  border-radius: 999px;
   background: linear-gradient(
     to top,
-    color-mix(in srgb, var(--accent-color) 68%, transparent),
-    var(--accent-text-color)
+    var(--slider-track-color) 0%,
+    var(--slider-track-color) var(--eq-fill-start, 50%),
+    var(--accent-color) var(--eq-fill-start, 50%),
+    var(--accent-color) var(--eq-fill-end, 50%),
+    var(--slider-track-color) var(--eq-fill-end, 50%),
+    var(--slider-track-color) 100%
   );
-  mask-image: repeating-linear-gradient(to top, #000 0 5px, transparent 5px 7px);
-  -webkit-mask-image: repeating-linear-gradient(to top, #000 0 5px, transparent 5px 7px);
-  transform-origin: bottom;
-  opacity: 0.78;
-  transition: opacity 200ms ease;
-  pointer-events: none;
 }
 
-.waveform[data-live="true"] .waveform-bar {
-  height: 100%;
-  opacity: 0.96;
-  animation: none;
-  transform: scaleY(0.06);
-  transition: opacity 160ms ease;
-  will-change: transform;
+.mini-eq-thumb {
+  position: absolute;
+  left: 50%;
+  bottom: var(--eq-percent, 50%);
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  transform: translate(-50%, 50%);
+  background: color-mix(in srgb, var(--accent-color) 55%, var(--muted-color));
+  box-shadow: 0 0 0 1px var(--panel-color);
 }
 
-.waveform[data-live="true"][data-state="listening"] .waveform-bar,
-.waveform[data-live="true"][data-state="active"] .waveform-bar {
-  animation: none;
-}
-
-.waveform:not([data-live="true"]) .waveform-bar {
-  opacity: 0.9;
-  animation: waveform-flow 1.65s ease-in-out infinite;
-  animation-delay: var(--bar-delay, 0ms);
-}
-
-.waveform:not([data-live="true"])[data-state="active"] .waveform-bar {
-  opacity: 1;
-  animation: waveform-pulse 1.15s ease-in-out infinite;
-  animation-delay: var(--bar-delay, 0ms);
-}
-
-.waveform-bar:nth-child(1) { --bar-height: 46%; --bar-delay: 0ms; }
-.waveform-bar:nth-child(2) { --bar-height: 58%; --bar-delay: 60ms; }
-.waveform-bar:nth-child(3) { --bar-height: 72%; --bar-delay: 120ms; }
-.waveform-bar:nth-child(4) { --bar-height: 84%; --bar-delay: 180ms; }
-.waveform-bar:nth-child(5) { --bar-height: 88%; --bar-delay: 240ms; }
-.waveform-bar:nth-child(6) { --bar-height: 78%; --bar-delay: 300ms; }
-.waveform-bar:nth-child(7) { --bar-height: 68%; --bar-delay: 360ms; }
-.waveform-bar:nth-child(8) { --bar-height: 74%; --bar-delay: 420ms; }
-.waveform-bar:nth-child(9) { --bar-height: 64%; --bar-delay: 480ms; }
-.waveform-bar:nth-child(10) { --bar-height: 56%; --bar-delay: 540ms; }
-.waveform-bar:nth-child(11) { --bar-height: 60%; --bar-delay: 600ms; }
-.waveform-bar:nth-child(12) { --bar-height: 52%; --bar-delay: 660ms; }
-.waveform-bar:nth-child(13) { --bar-height: 46%; --bar-delay: 720ms; }
-.waveform-bar:nth-child(14) { --bar-height: 48%; --bar-delay: 780ms; }
-.waveform-bar:nth-child(15) { --bar-height: 40%; --bar-delay: 840ms; }
-.waveform-bar:nth-child(16) { --bar-height: 36%; --bar-delay: 900ms; }
-.waveform-bar:nth-child(17) { --bar-height: 32%; --bar-delay: 960ms; }
-.waveform-bar:nth-child(18) { --bar-height: 28%; --bar-delay: 1020ms; }
-.waveform-bar:nth-child(19) { --bar-height: 24%; --bar-delay: 1080ms; }
-.waveform-bar:nth-child(20) { --bar-height: 20%; --bar-delay: 1140ms; }
-
-@keyframes waveform-flow {
-  0%, 100% {
-    transform: scaleY(0.42);
-  }
-  28% {
-    transform: scaleY(1.0);
-  }
-  56% {
-    transform: scaleY(0.58);
-  }
-  78% {
-    transform: scaleY(0.88);
-  }
-}
-
-@keyframes waveform-breathe {
-  0%, 100% {
-    transform: scaleY(0.86);
-  }
-  50% {
-    transform: scaleY(1.06);
-  }
-}
-
-@keyframes waveform-pulse {
-  0%, 100% {
-    transform: scaleY(0.55);
-  }
-  50% {
-    transform: scaleY(1.08);
-  }
+.mini-eq-band[data-nonzero="true"] .mini-eq-thumb {
+  background: var(--accent-color);
 }
 
 .brand-icon {
@@ -1092,7 +1011,7 @@ input[type="range"].eq-slider:active::-webkit-slider-thumb {
 /* Focus rings */
 
 #reset:focus-visible,
-.waveform:focus-visible,
+.mini-eq:focus-visible,
 .brand-icon:focus-visible,
 #settings-toggle:focus-visible,
 .accent-option:focus-visible,
@@ -1120,12 +1039,6 @@ input:focus-visible {
   .brand-icon:hover,
   .brand-word:hover > span {
     animation: brand-bounce-subtle 180ms ease both;
-  }
-
-  .waveform .waveform-bar,
-  .waveform:not([data-live="true"])[data-state="listening"] .waveform-bar,
-  .waveform:not([data-live="true"])[data-state="active"] .waveform-bar {
-    animation: none;
   }
 }
 

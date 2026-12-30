@@ -77,7 +77,7 @@ const eqPresetBadge = document.querySelector("#eq-preset-badge");
 const eqBandsContainer = document.querySelector("#eq-bands");
 const eqPresetsContainer = document.querySelector("#eq-presets");
 const eqBassNote = document.querySelector("#eq-bass-note");
-const eqActiveBadge = document.querySelector("#eq-active-badge");
+const miniEqBands = [...document.querySelectorAll(".mini-eq-band")];
 const status = document.querySelector("#status");
 const preservePitch = document.querySelector("#preserve-pitch");
 const resetButton = document.querySelector("#reset");
@@ -91,9 +91,6 @@ const scaleIncreaseButton = document.querySelector("#scale-increase");
 const scaleValue = document.querySelector("#scale-value");
 const captureToggle = document.querySelector("#capture-toggle");
 const detectedKey = document.querySelector("#detected-key");
-const waveform = document.querySelector(".waveform");
-const waveformBars = waveform ? [...waveform.querySelectorAll(".waveform-bar")] : [];
-const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 const currentSettings = {
   ...DEFAULTS,
@@ -129,10 +126,6 @@ let customEqSlots = {
 let uiScale = DEFAULT_UI_SCALE;
 let activeTabId;
 let captureActive = false;
-let visualizerPort;
-let visualizerSource;
-let visualizerReconnectTimer;
-let popupClosing = false;
 let pendingStoragePatch = {};
 let storageFlushTimer;
 let storageFlushTask;
@@ -142,12 +135,6 @@ let activeDragState;
 const eqBandSliders = [];
 const eqBandValueLabels = [];
 const eqPresetButtons = new Map();
-
-const WAVEFORM_LERP_FACTOR = 0.26;
-const WAVEFORM_SETTLE_EPSILON = 0.002;
-const targetBars = new Array(waveformBars.length).fill(0);
-const displayBars = new Array(waveformBars.length).fill(0);
-let waveformRafId;
 
 const SLIDER_MAX = 1000;
 const SLIDER_MIDDLE = SLIDER_MAX / 2;
@@ -258,18 +245,29 @@ function updateEqBandUi(index, value) {
   const normalized = normalizeEqBand(value);
   const slider = eqBandSliders[index];
   const label = eqBandValueLabels[index];
+  const percent = ((normalized - EQ_MIN_DB) / (EQ_MAX_DB - EQ_MIN_DB)) * 100;
+  const fillStart = Math.min(50, percent);
+  const fillEnd = Math.max(50, percent);
   if (slider) {
     const nextValue = String(normalized);
     if (slider.value !== nextValue) {
       slider.value = nextValue;
     }
-    const percent = ((normalized - EQ_MIN_DB) / (EQ_MAX_DB - EQ_MIN_DB)) * 100;
-    const fillStart = Math.min(50, percent);
-    const fillEnd = Math.max(50, percent);
     slider.style.setProperty("--eq-fill-start", `${fillStart}%`);
     slider.style.setProperty("--eq-fill-end", `${fillEnd}%`);
     slider.setAttribute("aria-valuenow", String(normalized));
     slider.setAttribute("aria-valuetext", `${formatEqDb(normalized)} dB`);
+  }
+  const miniBand = miniEqBands[index];
+  if (miniBand) {
+    miniBand.style.setProperty("--eq-percent", `${percent}%`);
+    miniBand.style.setProperty("--eq-fill-start", `${fillStart}%`);
+    miniBand.style.setProperty("--eq-fill-end", `${fillEnd}%`);
+    if (normalized !== 0) {
+      miniBand.dataset.nonzero = "true";
+    } else {
+      delete miniBand.dataset.nonzero;
+    }
   }
   if (label) {
     label.textContent = formatEqDb(normalized);
@@ -281,14 +279,6 @@ function updateEqBandUi(index, value) {
   }
 }
 
-function updateEqActiveBadge() {
-  if (!eqActiveBadge) {
-    return;
-  }
-  const hasActiveEq = currentSettings.eqBands.some((band) => Math.abs(band) > 0.0001);
-  eqActiveBadge.hidden = !hasActiveEq;
-}
-
 function updateEqPresetUi(presetId) {
   currentSettings.eqPreset = presetId;
   if (eqPresetBadge) {
@@ -297,7 +287,6 @@ function updateEqPresetUi(presetId) {
   for (const [id, button] of eqPresetButtons.entries()) {
     button.setAttribute("aria-pressed", String(id === presetId));
   }
-  updateEqActiveBadge();
 }
 
 function displayEqSettings(bands, presetId) {
@@ -766,9 +755,7 @@ function saveSettings(patch, message = "Settings saved", { immediate = false } =
 }
 
 window.addEventListener("pagehide", () => {
-  popupClosing = true;
   flushStoragePatch();
-  disconnectVisualizer();
 });
 
 function stepControl(key, direction) {
@@ -1091,178 +1078,19 @@ chrome.storage.local.get(STORAGE_DEFAULTS).then(async (storedSettings) => {
   status.textContent = "Could not load settings";
 });
 
-function stopWaveformAnimation() {
-  if (waveformRafId !== undefined) {
-    cancelAnimationFrame(waveformRafId);
-    waveformRafId = undefined;
-  }
-}
-
-function stepLiveWaveform() {
-  waveformRafId = undefined;
-  if (!waveform || waveform.dataset.live !== "true") {
-    return;
-  }
-  let maxDelta = 0;
-  for (let i = 0; i < waveformBars.length; i += 1) {
-    const rawDelta = targetBars[i] - displayBars[i];
-    if (Math.abs(rawDelta) > maxDelta) {
-      maxDelta = Math.abs(rawDelta);
-    }
-    const next = displayBars[i] + rawDelta * WAVEFORM_LERP_FACTOR;
-    displayBars[i] = Math.abs(targetBars[i] - next) < WAVEFORM_SETTLE_EPSILON
-      ? targetBars[i]
-      : next;
-    const scale = 0.06 + displayBars[i] * 0.94;
-    waveformBars[i].style.transform = `scaleY(${scale.toFixed(3)})`;
-  }
-  if (maxDelta >= WAVEFORM_SETTLE_EPSILON) {
-    waveformRafId = requestAnimationFrame(stepLiveWaveform);
-  }
-}
-
-function clearLiveWaveform() {
-  stopWaveformAnimation();
-  targetBars.fill(0);
-  displayBars.fill(0);
-  if (!waveform) {
-    return;
-  }
-  delete waveform.dataset.live;
-  for (const bar of waveformBars) {
-    bar.style.transform = "";
-  }
-}
-
-function renderLiveWaveform(bars) {
-  if (!waveform || !Array.isArray(bars)) {
-    return;
-  }
-  waveform.dataset.live = "true";
-  for (let i = 0; i < waveformBars.length; i += 1) {
-    const level = i < bars.length
-      ? Math.min(1, Math.max(0, Number(bars[i]) || 0))
-      : 0;
-    targetBars[i] = level;
-    if (reducedMotionQuery.matches) {
-      displayBars[i] = level;
-      const scale = 0.06 + level * 0.94;
-      waveformBars[i].style.transform = `scaleY(${scale.toFixed(3)})`;
-    }
-  }
-  if (reducedMotionQuery.matches) {
-    stopWaveformAnimation();
-    return;
-  }
-  if (waveformRafId === undefined) {
-    waveformRafId = requestAnimationFrame(stepLiveWaveform);
-  }
-}
-
-function clearVisualizerReconnect() {
-  if (visualizerReconnectTimer !== undefined) {
-    clearTimeout(visualizerReconnectTimer);
-    visualizerReconnectTimer = undefined;
-  }
-}
-
-function scheduleVisualizerReconnect() {
-  if (popupClosing || activeTabId === undefined || visualizerReconnectTimer !== undefined) {
-    return;
-  }
-  visualizerReconnectTimer = setTimeout(() => {
-    visualizerReconnectTimer = undefined;
-    if (!popupClosing && activeTabId !== undefined && !visualizerPort) {
-      connectVisualizer(captureActive ? "offscreen" : "content");
-    }
-  }, 400);
-}
-
-function disconnectVisualizer() {
-  clearVisualizerReconnect();
-  if (visualizerPort) {
-    const port = visualizerPort;
-    visualizerPort = undefined;
-    visualizerSource = undefined;
-    try {
-      port.disconnect();
-    } catch {}
-  } else {
-    visualizerSource = undefined;
-  }
-  clearLiveWaveform();
-}
-
-function connectVisualizer(source) {
-  if (popupClosing || activeTabId === undefined) {
-    return;
-  }
-  clearVisualizerReconnect();
-  if (visualizerPort && visualizerSource === source) {
-    return;
-  }
-  disconnectVisualizer();
-  let port;
-  try {
-    port = source === "offscreen"
-      ? chrome.runtime.connect({ name: "visualizer" })
-      : chrome.tabs.connect(activeTabId, { name: "visualizer" });
-  } catch {
-    scheduleVisualizerReconnect();
-    return;
-  }
-  visualizerPort = port;
-  visualizerSource = source;
-  port.onMessage.addListener((message) => {
-    if (port !== visualizerPort || !message || message.type !== "visualizer:frame") {
-      return;
-    }
-    if (!message.active) {
-      clearLiveWaveform();
-      return;
-    }
-    renderLiveWaveform(message.bars);
-  });
-  port.onDisconnect.addListener(() => {
-    if (port === visualizerPort) {
-      visualizerPort = undefined;
-      visualizerSource = undefined;
-      clearLiveWaveform();
-      scheduleVisualizerReconnect();
-    }
-  });
-  if (source === "offscreen") {
-    try {
-      port.postMessage({ type: "visualizer:subscribe", tabId: activeTabId });
-    } catch {
-      disconnectVisualizer();
-      scheduleVisualizerReconnect();
-    }
-  }
-}
-
-function setWaveformState(state) {
-  if (waveform) {
-    waveform.dataset.state = state;
-  }
-}
-
 function showAnalysis(analysis) {
   if (analysis && analysis.capturing) {
     captureActive = true;
     updateCaptureButton();
-    setWaveformState(analysis.audible ? "active" : "listening");
     detectedKey.textContent = analysis.audible
       ? analysis.key || "Analyzing…"
       : "Listening…";
     return;
   }
   if (!analysis || !analysis.active) {
-    setWaveformState(captureActive ? "listening" : "idle");
     detectedKey.textContent = captureActive ? "Listening…" : "Off";
     return;
   }
-  setWaveformState("active");
   detectedKey.textContent = analysis.key || "Analyzing…";
 }
 
@@ -1275,7 +1103,6 @@ function showCaptureError(error) {
   const message = error && error.message
     ? error.message
     : "The tab audio capture could not be started.";
-  setWaveformState("idle");
   detectedKey.textContent = "Audio capture unavailable";
   detectedKey.title = message;
   status.textContent = message;
@@ -1319,7 +1146,6 @@ async function startTabCapture() {
   await setPageCaptureMode(true);
   captureActive = true;
   updateCaptureButton();
-  connectVisualizer("offscreen");
   status.textContent = "";
   status.classList.add("visually-hidden");
   detectedKey.removeAttribute("title");
@@ -1341,7 +1167,6 @@ async function stopTabCapture() {
   }
   captureActive = false;
   updateCaptureButton();
-  connectVisualizer("content");
   showAnalysis(null);
 }
 
@@ -1402,7 +1227,6 @@ async function loadAnalysis() {
     if (alreadyCapturing) {
       captureActive = true;
       updateCaptureButton();
-      connectVisualizer("offscreen");
       const analysis = await chrome.runtime.sendMessage({
         type: "analysis:get",
         tabId: activeTabId
@@ -1416,7 +1240,6 @@ async function loadAnalysis() {
     } else {
       captureActive = false;
       updateCaptureButton();
-      connectVisualizer("content");
       showAnalysis(null);
     }
   } catch (error) {
@@ -1428,12 +1251,10 @@ async function loadAnalysis() {
 chrome.runtime.onMessage.addListener((message) => {
   if (message.type === "analysis:update" && message.tabId === activeTabId) {
     if (message.analysis && message.analysis.capturing) {
-      connectVisualizer("offscreen");
       showAnalysis(message.analysis);
     } else {
       captureActive = false;
       updateCaptureButton();
-      connectVisualizer("content");
       showAnalysis(message.analysis);
     }
   }

@@ -1,6 +1,6 @@
-![Asher Audio Banner](docs/banner.png)
+![Tuned Banner](docs/banner.png)
 
-Asher Audio is a simple Chrome extension that lets you adjust and analyze
+Tuned is a simple Chrome extension that lets you adjust and analyze
 audio in your current tab. It works in Chrome 116 or newer (and other
 Chromium browsers like Brave).
 
@@ -25,14 +25,14 @@ Chromium browsers like Brave).
   also scroll, use the arrow keys, double-click a slider to reset it, or click
   **Reset** to put all audio settings back to normal. Bass and volume changes
   apply as you type.
-- **Live EQ viewer & 10-band EQ:** The top bar shows a smooth, live 20-band
-  spectrum viewer (20 Hz on the left to 20,000 Hz on the right) while the popup
-  is open. **Click the viewer** to open the **10-band EQ** screen (`31 Hz` to
-  `16 kHz`, `−12` to `+12 dB`) with 10 built-in presets including **Flat**
-  (default), **V-Shape**, **Bass Boost**, **Vocal**, four music genres
-  (Rock, Hip-Hop, Pop, and Electronic), and two saveable slots (**Custom 1**
-  and **Custom 2**) that remember your edits when selected. Double-click any EQ
-  slider to reset that band to `0 dB`, or click **Back** to return.
+- **Mini EQ preview & 10-band EQ:** The top bar shows a clean static 10-band
+  mini EQ mirroring your active curve before you even open it. **Click the mini
+  EQ** to open the **10-band EQ** screen (`31 Hz` to `16 kHz`, `−12` to
+  `+12 dB`) with 10 presets including **Flat** (default), **V-Shape**,
+  **Bass Boost**, **Vocal**, four music genres (Rock, Hip-Hop, Pop, and
+  Electronic), and two saveable slots (**Custom 1** and **Custom 2**) that
+  remember your edits when selected. Double-click any EQ slider to reset that
+  band to `0 dB`, or click **Back** to return.
 - **Key finder (off by default):** Next to the spectrum viewer, click
   **Listen to tab** to start key detection and whole-tab audio capture. It
   stays off until you turn it on (so there's no tab-sharing notice when you
@@ -54,7 +54,7 @@ Chromium browsers like Brave).
 3. Turn on **Developer mode** (top-right switch).
 4. Click **Load unpacked** and choose the unzipped `asher-audio` folder (the
    one with `manifest.json`).
-5. Play audio in a tab and click the Asher Audio icon in your toolbar to start.
+5. Play audio in a tab and click the Tuned icon in your toolbar to start.
 
 If speed controls only work on some websites, open the extension's details,
 set **Site access** to **On all sites**, and reload your tabs. After changing
@@ -78,9 +78,10 @@ testing.
 - `manifest.json` — extension setup and permissions
 - `popup.html`, `popup.css`, `popup.js` — the popup menu, themes, and controls
 - `background.js` — manages tab capture and shares key results
-- `offscreen.html`, `offscreen.js` — processes tab audio and sends live bars
-  to the popup
-- `key-analysis.js` — detects the musical key and shapes the visualizer bars
+- `offscreen.html`, `offscreen.js` — processes tab audio and reports detected
+  keys
+- `key-analysis.js` — detects the musical key and provides audio analysis
+  helpers
 - `content.js` — adjusts audio and video elements on web pages
 - `page-speed-control.js` — helps control speed on sites that hide their audio
   elements or use Web Audio

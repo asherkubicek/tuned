@@ -1,6 +1,6 @@
-# Asher Audio
+# Tuned
 
-Asher Audio is a no-build Manifest V3 Chrome extension that adjusts and
+Tuned is a no-build Manifest V3 Chrome extension that adjusts and
 analyzes audio playback in the active tab. Requires Chrome 116+ for offscreen
 `tabCapture` stream consumption.
 
@@ -57,11 +57,11 @@ analyzes audio playback in the active tab. Requires Chrome 116+ for offscreen
 
 ## Popup controls
 
-- **Header:** Bouncing `♫` link and `ASHER AUDIO` brand words (smaller bounce
-  under `prefers-reduced-motion`), clickable live 20-band segmented EQ spectrum
-  viewer (20 Hz–20 kHz, smoothed via `requestAnimationFrame`, same panel shade
-  as the key box) that opens `#eq-view`, and the key-analysis panel with
-  detected key and **Listen to tab** / **Stop listening** toggle.
+- **Header:** Bouncing `♫` link and `TUNED` brand word (smaller bounce under
+  `prefers-reduced-motion`), clickable static 10-band mini EQ preview (mirrors
+  the active EQ bands, same panel shade as the key box) that opens `#eq-view`,
+  and the key-analysis panel with detected key (off by default) and **Listen to
+  tab** / **Stop listening** toggle.
 - **10-band EQ screen (`#eq-view`, `430px` wide):** Back button, preset badge,
   Reset to Flat, 10 vertical sliders (`31 Hz`–`16 kHz`, `−12` to `+12 dB`,
   bipolar fill, double-click reset), and 10 presets (**Flat** first, V-Shape,
